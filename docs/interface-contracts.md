@@ -1,8 +1,8 @@
 # Proposed interfaces and data contracts
 
-**Phase 1 contract:** config.py and topology.py contracts below are frozen under
-the user's 2026-11-23 authorization. All later-module interfaces and data schemas
-remain unimplemented proposals. Names/signatures/formats are **B - engineering
+**Phase 1-2 contracts:** network config/topology and Task 2 policy/controller APIs
+below are implemented under the user's phase-specific authorizations. Task 3-5
+interfaces and data schemas remain unimplemented proposals. Formats are **B - engineering
 decisions**, except explicitly identified coursework fields/semantics. Authoritative source:
 [Coursework_II.pdf](reference/Coursework_II.pdf), especially pp.1-5.
 
@@ -48,6 +48,15 @@ Mininet arguments. Result: s1 ports 1=s2, 2=h1, 3=h2; s2 ports 1=s1, 2=s3,
 Only these five structures, NETWORK_CONFIG and its validator are implemented in
 Phase 1. The Phase 0 groups below remain a future responsibility map; they are
 not additional exported objects, policies, IDS defaults or runtime parameters.
+
+Phase 2 additionally exports PROTECTED_SERVER_HOST, SERVER_ALLOWED_HOSTS and
+SERVER_DENIED_HOSTS as host-name identities (h7; h1-h5; h6), not duplicate addresses.
+DYNAMIC_IDLE_TIMEOUT=5, TABLE_MISS_PRIORITY=0, FORWARDING_PRIORITY=10,
+POLICY_DROP_PRIORITY=100, TABLE_MISS_COOKIE=0, FORWARDING_COOKIE=1,
+POLICY_DROP_COOKIE=2, COOKIE_EXACT_MASK=0xffffffffffffffff and FLOW_TABLE_ID=0
+are the only added rule settings. Priority/cookie choices are engineering decisions;
+the five-second dynamic idle timeout is explicit source p.3. NETWORK_CONFIG and
+the Phase 1 structures/validator/topology.py remain unchanged in behavior.
 
 | Group | Fields / meaning | Provenance |
 |---|---|---|
@@ -115,14 +124,17 @@ Task 1 baseline runtime evidence may use the permitted lab Ryu learning switch.
 
 ## policy.py
 
-Proposed `check_policy(src_ip, dst_ip, policies) -> PolicyDecision` is pure and
-protocol-independent within IPv4. PolicyDecision has required `action` (ALLOW or
-DENY) and `reason` (string identifying the matched policy/default). The controller
-passes packet-derived IPs, not host-role display labels. Table 2's h6-h7 denial
-applies to IPv4, not just TCP. The decision does not send Packet_Out, install rules,
-change MAC tables, or fabricate authorization for malformed packets.
-Unlisted traffic default ALLOW is a proposal; h8 baseline/recovery must remain
-possible. ARP handling is explicitly separate from this IPv4 function.
+Implemented `check_policy(source_ip: str, destination_ip: str) -> PolicyDecision`
+is pure and protocol-independent within IPv4. The earlier proposed third policies
+argument is superseded by this explicitly requested two-argument API. Runtime
+host identities come from config; addresses are resolved from NETWORK_CONFIG.
+PolicyAction is a str Enum (ALLOW, DENY). Frozen PolicyDecision fields are action:
+PolicyAction, reason: str, source_host: Optional[str], destination_host: Optional[str].
+The reason is table2_guest_denied, table2_authorized or default_allow. Legal but
+unknown IPv4 addresses map to None host identity and preserve default forwarding.
+Invalid, non-string, CIDR or non-IPv4 input raises ValueError. Return has no network
+side effects. Denial is directional and only targets h6 to h7, not all Guest
+traffic; h8 has no extra restriction. ARP is never passed to the IPv4 API.
 
 ## flow_tracker.py
 
@@ -213,7 +225,43 @@ summary with no invented flow-duration row.
 
 ## controller.py
 
-One future Ryu application is the sole event/datapath owner. Proposed internal
+Phase 2 implements NetGuardianController(app_manager.RyuApp) with
+OFP_VERSIONS=[ofproto_v1_3.OFP_VERSION]. It owns datapaths: Dict[int, datapath] and
+mac_to_port: Dict[int, Dict[str, int]]. Public Ryu event handlers return None:
+
+| Implemented handler | Event / dispatcher | Effects and failure contract |
+|---|---|---|
+| switch_features_handler(event) | EventOFPSwitchFeatures / CONFIG | Register/reset this connection; install table-miss priority0/idle0/hard0; log; Ryu send/constructor errors propagate |
+| state_change_handler(event) | EventOFPStateChange / MAIN, DEAD | Track new/current object identity; clear only current disconnected DPID; no delete-all command |
+| packet_in_handler(event) | EventOFPPacketIn / MAIN | Parse Ethernet/IPv4/TCP, learn MAC, check IPv4 policy before forwarding, send Flow_Mod/Packet_Out; malformed IPv4 is logged/dropped; API errors propagate |
+
+Private _add_flow unifies ADD parameters; _learn_mac handles timestamped changes
+and selective cookie-protected stale-rule deletes; _forwarding_match creates
+EtherType/IP/protocol/TCP-specific fields. _timestamp supplies UTC ISO 8601 log
+timestamps. No public standalone controller main, new thread or poller is added;
+ryu-manager discovers the single app class. The module deliberately requires real
+Ryu to import normally; only tests supply temporary API stubs. Config/policy remain
+independent of Ryu/Mininet. Course-environment startup/codec/dispatch are pending.
+
+Policy DROP=100 > forwarding=10 > table-miss=0. Table-miss sends a full packet to
+OFPP_CONTROLLER using OFPCML_NO_BUFFER. Dynamic forwarding/DROP ADDs have idle5,
+hard0. The policy DROP match is eth_type=IPv4, ipv4_src, ipv4_dst, with no output
+instructions, so no global MAC/ARP/Guest block. Forwarding fields are in_port,
+eth_src, eth_dst, eth_type; IPv4 adds ipv4_src/ipv4_dst/ip_proto and TCP adds
+tcp_src/tcp_dst. Missing TCP header yields no installed broad TCP rule. Unknown
+destinations/multicast addresses FLOOD per packet only; same-ingress
+output, LLDP and stale-connection Packet_In are suppressed. Buffered known packets
+are released by Flow_Mod (ID zero is valid); no duplicate Packet_Out follows.
+Unbuffered and non-cached paths use one correctly populated Packet_Out.
+
+On MAC movement delete only source/destination matches with the exact forwarding
+cookie mask; table-miss/policy cookies are excluded. No full-table flush or timer
+is added. New-source and movement logs include timestamp/DPID/MAC/port/old_port.
+The design assumes the specified loop-free topology, not a general loop-detection
+or spanning-tree algorithm.
+
+The following is the retained future Task 3/4 design, not Phase 2 functionality.
+One Ryu application will remain the sole event/datapath owner. Proposed internal
 components are feature/connection handlers, Packet_In handler, rule builder,
 statistics reply adapters, one poll loop, security evaluator, mitigation deadline
 handler and output shutdown. These are design roles, not implemented classes.

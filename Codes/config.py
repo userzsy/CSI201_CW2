@@ -1,8 +1,9 @@
-"""Task 1 的唯一网络配置来源，供 topology.py 构建 Mininet 网络。
+"""网络配置的唯一来源，供 topology.py、policy.py 和 controller.py 使用。
 
 仅依赖 dataclasses、ipaddress 等 Python 标准库，可在 Windows 独立验证。
-主机取自原始 PDF p.1 Table 1，连线与控制器取自 p.2 Fig.1；本阶段不定义策略、
-流量、IDS 或性能参数。测试使用独立转录的原文数据核对本模块，避免自证。
+主机取自 PDF p.1 Table 1，连线与控制器取自 p.2 Fig.1；Task 2 仅追加主机身份策略、
+流表优先级和超时，不改变 Phase 1 配置，不定义流量、IDS 或性能参数。
+测试使用独立转录的原文数据核对本模块，避免自证。
 """
 
 from dataclasses import dataclass
@@ -223,3 +224,20 @@ def validate_network_config(config: NetworkConfig = NETWORK_CONFIG) -> None:
                 linked_hosts.add(node)
     if linked_hosts != set(host_names):
         raise ValueError(f"主机缺少接入链路: {sorted(set(host_names) - linked_hosts)}")
+
+
+# T2-06/07/08，PDF p.3 Table 2：规则引用主机身份，IP 仍只存在于 NETWORK_CONFIG。
+PROTECTED_SERVER_HOST = "h7"
+SERVER_ALLOWED_HOSTS = ("h1", "h2", "h3", "h4", "h5")
+SERVER_DENIED_HOSTS = ("h6",)
+
+# T2-05，PDF p.3：5 秒是原文要求；优先级数值及 cookie 是工程选择。
+DYNAMIC_IDLE_TIMEOUT = 5
+TABLE_MISS_PRIORITY = 0
+FORWARDING_PRIORITY = 10
+POLICY_DROP_PRIORITY = 100
+TABLE_MISS_COOKIE = 0
+FORWARDING_COOKIE = 1
+POLICY_DROP_COOKIE = 2
+COOKIE_EXACT_MASK = 0xFFFFFFFFFFFFFFFF
+FLOW_TABLE_ID = 0

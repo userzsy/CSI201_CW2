@@ -1,7 +1,8 @@
-# NetGuardian architecture - Phase 0 design with Phase 1 implementation
+# NetGuardian architecture - Phase 0 design with Phase 1-2 implementation
 
-Phase 1 implements config.py and topology.py locally; their current contract is
-recorded in section B. The later-phase behavior remains a design proposal. The original
+Phases 1-2 implement network config/topology, pure policies and the Task 2 Ryu app;
+their local contracts are recorded in section B. Task 3-5 behavior remains a design
+proposal. All real Ubuntu network validation is pending. The original
 [PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
 coursework requirement; **B** denotes a proposed engineering decision; **C** denotes
 an unresolved issue. Page references use physical/printed PDF pages, 1-11.
@@ -37,19 +38,20 @@ Phase 1 freezes the proposed DPIDs/ports as described below; they are not PDF va
 and h5 (Engineering) to h7 is allowed; h6 (Guest) to h7 is denied. h6 must still
 reach another non-protected host. **B** default allow for unlisted traffic maintains
 ordinary L2 connectivity and Task 4 h8 baseline/recovery. Table 2 itself does not
-list h8; this default is a design proposal, supported by Task 4's test needs.
+list h8; the default-allow decision is now explicitly authorized for Phase 2 and
+locally tested, supported by Task 4's test needs. Real access remains unverified.
 
 ## B. Software architecture and relationships
 
 | Module | Responsibility | Planned collaborators / boundary |
 |---|---|---|
 | `topology.py` | Implemented: Mininet construction and separate start/stop lifecycle (Task 1); locally tested with fakes | config; returns a built, NOT started network; experiment later calls start_network; imports stay lazy |
-| `controller.py` | One Ryu app: Packet_In, MAC learning, policy, Flow_Mod, Packet_Out, IDS, mitigation (Tasks 2/4) | config, policy, flow_tracker, monitoring; owns all datapath sends and Ryu handlers |
+| `controller.py` | Implemented Task 2 RyuApp: Packet_In, per-DPID learning/movement, IPv4 policy, Flow_Mod and Packet_Out; local API-stub tests only | config/policy; owns datapath sends/events; stats/IDS/mitigation remain unimplemented |
 | `traffic_generator.py` | ICMP and normal/high-rate TCP (Task 3) | config; launches bounded processes through Mininet host handles; tcp_server receives TCP |
 | `monitoring.py` | Poll scheduling advice, reply processing, flow/port CSV, interval summaries, graphs (Task 3) | controller supplies stats events; standard-library pure aggregation; plotting adapter chosen from VM tools |
 | `experiment.py` | Start/verify/measure/collect/clean up; five independent runs (Task 5) | config, topology, traffic_generator, tcp_server, completed monitoring outputs; manages controller subprocess |
-| `config.py` | Implemented: exact Task 1 network data and pure validation; later runtime parameter groups deferred | topology and local tests; no Ryu or Mininet import |
-| `policy.py` | Pure IPv4 policy evaluation and decision/reason | controller; config policies; no OpenFlow object construction |
+| `config.py` | Implemented: unchanged Task 1 data/validator plus Task 2 host identities, priorities, cookies and idle timeout | topology/policy/controller and tests; no Ryu or Mininet import |
+| `policy.py` | Implemented pure PolicyAction/PolicyDecision/check_policy | resolves IPv4 hosts from config; no Ryu/Mininet import or OpenFlow construction |
 | `flow_tracker.py` | Pure directional TCP keys, run-scoped dedup, first-seen windows and statistics confirmation | controller; no network I/O |
 | `tcp_server.py` | Bounded TCP service in h7 namespace | experiment lifecycle and traffic_generator clients; standard-library sockets in future implementation |
 
@@ -62,7 +64,8 @@ topology definition. HostConfig.ip includes the Table 1 /16 prefix; controller.i
 is a bare IPv4 address. validate_network_config checks structures, unique names,
 normalized IP/MAC identity, IPv4 prefixes, MAC/DPID syntax, attachments, endpoints,
 undirected duplicate/self links, switch ports, controller and OpenFlow13 before
-any allocation. Later policies, traffic, IDS and experiment parameters are absent.
+any allocation. This records Phase 1; Phase 2 adds only the policy/rule constants
+below. Traffic, monitoring, IDS and experiment parameters remain absent.
 
 DPIDs are 16 lowercase hex digits: s1=0000000000000001,
 s2=0000000000000002, s3=0000000000000003. Each switch's positive ports are
@@ -99,6 +102,58 @@ provide the small cross-process contract. No HTTP service, database, message bus
 or new package is proposed. A controller-ready record and per-switch connection
 events gate startup; an explicit stop request/process signal ends polling and
 flushes output before collection. See interface contracts for ownership.
+
+### Phase 2 implemented controller and policy contract
+
+NetGuardianController is a real RyuApp supporting OpenFlow 1.3, features events,
+MAIN/DEAD state changes and Packet_In. It requires the course Ryu installation;
+Windows tests inject API/parsed-header stubs in test-only module contexts. They do
+not validate the native codec, dispatcher, Ryu startup or actual switch behavior.
+policy.py is pure standard-library code, deriving bare IPv4-to-host identity from
+NETWORK_CONFIG. check_policy(source_ip, destination_ip) returns frozen action,
+reason and optional host identities. Only h6-h7 IPv4 is denied; h1-h5 to h7,
+h6 to non-protected hosts, h8 and other valid unlisted addresses are allowed.
+Malformed policy input raises ValueError; ARP is routed separately and never
+passed to this IPv4 API.
+
+The handler learns source MAC before policy/forwarding. mac_to_port is DPID-scoped;
+new/moved entries log UTC timestamp, DPID, MAC, new port and previous port. A move
+deletes only that MAC's source/destination forwarding-cookie entries on that
+datapath, so stale paths can be relearned without deleting policy or table-miss.
+Current datapath object identity protects a new connection from old DEAD/Packet_In
+events. A current DEAD event clears only its datapath and learning table.
+
+Rule priorities are policy DROP=100 > forwarding=10 > table-miss=0. These numbers
+(except required table-miss zero) and cookie identities are engineering choices:
+table-miss cookie=0, forwarding=1, policy DROP=2, exact 64-bit cookie mask for move
+deletes, table 0. Every installed dynamic ADD uses idle_timeout=5/hard_timeout=0;
+table-miss uses idle_timeout=0/hard_timeout=0 and controller output with NO_BUFFER
+max length. Deletion messages do not install entries. No blanket table deletion
+or permanent dynamic forwarding rule is used.
+
+Forwarding matches always include in_port, eth_src, eth_dst and eth_type. IPv4
+adds both IPs and ip_proto; TCP adds tcp_src and tcp_dst. Thus ARP or ICMP rules
+cannot mask subsequent IPv4/TCP tuples, and new TCP ports cannot hit a cached
+MAC-only forwarding rule. A parsed IPv4/TCP packet lacking the TCP header is
+policy-checked and forwarded individually without a broad installed TCP rule.
+Unparseable IPv4 is not forwarded via a L2 fallback. This is future observation
+compatibility only: no tuple tracker, stats polling, detection, mitigation or rate
+calculation is implemented.
+
+An IPv4 DENY installs eth_type/IP-source/IP-destination DROP before any forwarding
+or Packet_Out, including unknown/broadcast destinations. Allowed unknown unicast
+and multicast/broadcast use Packet_Out FLOOD on the specified loop-free tree;
+FLOOD is not cached. Known unicast installs a scoped forwarding rule. If Flow_Mod
+consumes a valid buffer (including ID 0), no second Packet_Out is sent; unbuffered
+packets require exactly one Packet_Out carrying original data. Buffered flood
+uses the buffer reference and no copied data. Same-ingress output is suppressed.
+LLDP control frames and missing Ethernet headers are ignored.
+
+Before any Ubuntu execution, inspect the provided Ryu/OVS versions and run the
+native app on the Fig.1 port explicitly; Windows validation cannot confirm that
+environment. The Task 1 lab-controller universal pingall baseline remains separate
+from Task 2's intentional h6-h7 denial. See validation-log section L for this
+phase's executed checks; no runtime flow dump or reachability evidence exists yet.
 
 Required external dependencies remain in runtime adapters. Pure config, policy,
 tracking, and aggregation are designed for Windows `unittest`. Local fakes do not

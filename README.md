@@ -2,17 +2,19 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 0 completed. Phase 1 local implementation completed;
+**CURRENT STATUS: Phase 0 completed. Phases 1-2 local implementation completed;
 Ubuntu integration pending.**
 
 **CURRENT ENVIRONMENT: Windows local development only.**
 
-Codes/config.py and Codes/topology.py implement Task 1 configuration and the Mininet
-construction/lifecycle adapter. Both import on Windows without Mininet; 53 local
-standard-library tests pass. All other Python modules remain docstring-only
-skeletons. Not yet completed: actual Mininet deployment, Ryu runtime validation,
+config.py/topology.py implement Task 1; policy.py/controller.py implement Task 2
+IPv4 policies and the Ryu OpenFlow 1.3 learning switch. Config, topology and policy
+import without network libraries. The real controller requires Ryu; Windows tests
+load it using test-only API/parsed-header stubs. All 93 local standard-library
+tests pass. Task 3-5 modules remain docstring-only skeletons.
+Not yet completed: actual Mininet deployment, Ryu runtime validation,
 OpenFlow integration, real IDS experiments and performance measurements. No real
-network functionality has passed testing. Phase 2 requires explicit user approval.
+network functionality has passed testing. Phase 3 requires explicit user approval.
 
 ## Purpose and authoritative specification
 
@@ -64,13 +66,14 @@ no additional third-party package is assumed or authorized.
 | Required module | Planned responsibility |
 |---|---|
 | `topology.py` | Implemented/local fake tests: Task 1 network construction, separate start/stop, lazy CLI; Ubuntu pending |
-| `controller.py` | Tasks 2/4 Ryu events, per-switch learning, policy, IDS, DROP/recovery |
+| `controller.py` | Implemented/local stub tests: Task 2 Ryu events, per-switch learning/movement, IPv4 policy, Flow_Mod/Packet_Out; Task 4 IDS/mitigation/recovery deferred |
 | `traffic_generator.py` | Task 3 ICMP, normal TCP, configurable high-rate h8 to h7 attempts |
 | `monitoring.py` | Task 3 flow/port statistics, CSV, two labeled time-series graphs |
 | `experiment.py` | Task 5 integration, functional checks, five independent runs and averages |
 
 Auxiliary modules are engineering organization: `config.py` implements frozen
-Task 1 dataclasses, NETWORK_CONFIG and pure validation; `policy.py` will provide testable policy decisions; `flow_tracker.py`
+Task 1 dataclasses, NETWORK_CONFIG/validation and Task 2 rule settings;
+`policy.py` implements pure PolicyAction/PolicyDecision/check_policy; `flow_tracker.py`
 will own directional five-tuples, deduplication, and rate windows; `tcp_server.py`
 will host the h7 TCP service; `__init__.py` enables package organization. All additional
 submitted files must be described in the final report (p.6).
@@ -101,6 +104,8 @@ CSI201_CW2/
 |-- tests/
 |   |-- .gitkeep
 |   |-- test_config.py
+|   |-- test_policy.py
+|   |-- test_controller.py
 |   `-- test_topology_config.py
 |-- docs/
 |   |-- reference/Coursework_II.pdf
@@ -124,7 +129,7 @@ evidence needed to execute and assess the coursework.
 |---|---|---|
 | 0 | Initialization, verified PDF, architecture, interfaces, RTM | Completed; historical audit preserved |
 | 1 | Task 1 configuration and Mininet topology | Locally completed; Ubuntu validation pending |
-| 2 | Task 2 Ryu learning and enterprise policies | Explicit approval required |
+| 2 | Task 2 Ryu learning and enterprise policies | Locally completed; Ubuntu validation pending |
 | 3 | Task 3 traffic generation and monitoring | Explicit approval required |
 | 4 | Task 4 IDS, mitigation, recovery | Explicit approval required |
 | 5 | Task 5 integration and five-run evaluation | Explicit approval required |
@@ -134,12 +139,13 @@ See [implementation-plan.md](docs/implementation-plan.md) for acceptance criteri
 the full requirements traceability matrix (RTM), submission rules, and unresolved
 issues. See [architecture.md](docs/architecture.md) for design/risk decisions and
 [interface-contracts.md](docs/interface-contracts.md) for proposed public interfaces
-and schemas. config/topology contracts are implemented; later APIs remain designs.
+and schemas. config/topology/policy/Task 2 controller contracts are implemented;
+Task 3-5 APIs remain designs.
 
-Windows checks use compileall and standard-library unittest. The current 53 tests
+Windows checks use compileall and standard-library unittest. The current 93 tests
 cover independently transcribed source values, invalid configuration, dependency
-injection, API arguments, inventory and failure/cleanup behavior. Future pure
-policy/tracking/aggregation/timing tests remain deferred. Adapter fakes cannot
+injection, API arguments, inventory/failure cleanup, pure policies and controller
+matching/buffers/MAC/disconnection behavior. Tracking/aggregation/timing remain deferred. Adapter fakes cannot
 prove actual OpenFlow behavior.
 
 ```powershell
@@ -152,6 +158,11 @@ Use an existing Python interpreter; this session used bundled Python 3.12.14
 explicitly because the bare Windows python command resolves to an app alias.
 No packages or system-wide settings were changed. Full commands and results are in
 [local-validation-log.md](docs/local-validation-log.md#k-phase-1-local-validation).
+
+Phase 2 adds 13 pure policy tests and 27 controller contract tests; see
+[section L](docs/local-validation-log.md#l-phase-2-local-validation). The production
+controller has no fake Ryu fallback. Tests do not verify native codec/event loop,
+switch tables, timing or reachability.
 
 NETWORK_CONFIG is immutable. DPIDs encode s1/s2/s3 as 16-digit hex 1/2/3;
 switch ports are explicit and deterministic, host ports are allocated by Mininet.
@@ -166,6 +177,24 @@ Future authorized Ubuntu entry from repository root: `sudo python3 -m Codes.topo
 external permitted Ryu baseline app already running at the configured endpoint.
 These launch commands have not been executed in the course VM. A successful
 start_network object check would still not prove controller connection or ping.
+
+The Phase 2 app replaces the lab learning switch for Task 2. A future course-VM
+launch, **not executed here**, is `ryu-manager --ofp-tcp-listen-port 6633 controller.py`
+from Codes; use a separate privileged topology invocation. Check the VM's actual
+installed versions and import/launch behavior first. The port must match config;
+do not silently use a default port. The Task 1 universal baseline and Task 2's
+expected h6-h7 denial are separate acceptance scenarios.
+
+Policy evaluation occurs after source MAC learning and before any IPv4 forwarding
+or Packet_Out. Only h6-h7 IPv4 is denied; ARP, h6 to other hosts, h1-h5 to h7 and
+h8 remain permitted. Unknown valid addresses default to normal forwarding; malformed
+IPv4 is rejected. Per-DPID learning logs timestamp/MAC/port and handles moves with
+selective forwarding-cookie deletion. Priorities: policy DROP 100 > forwarding 10
+> table-miss 0; dynamic entries idle5, table-miss idle0/hard0. TCP matches include
+ingress, EtherType, MACs, both IPv4 addresses, IP protocol and both TCP ports;
+ARP/other protocols cannot install a broad IPv4/TCP bypass. Packet_Out handles
+unknown/group destinations and buffered/unbuffered packets without duplicates.
+No monitoring, IDS or automatic mitigation is implemented in this phase.
 
 Future approved Ubuntu validation must use the course VM. First inventory its
 Python/Ryu/Mininet/OVS and plotting tools without installing packages. Then capture

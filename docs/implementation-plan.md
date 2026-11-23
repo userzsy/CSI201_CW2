@@ -1,8 +1,8 @@
 # Implementation plan and requirements traceability
 
-Current authorized scope is **Phase 1 only**. Phase 0 is complete; Task 1 network
-configuration/construction is implemented and locally tested, with real Ubuntu
-validation pending. Tasks 2-5 remain unimplemented. This document does not authorize
+Current authorized scope is **Phase 2 only**. Phases 1-2 network construction,
+policy and controller logic are implemented and locally tested, with real Ubuntu
+validation pending. Tasks 3-5 remain unimplemented. This document does not authorize
 later phases. Review the completed phase, its evidence and
 remaining limitations, then obtain explicit user approval before each new phase.
 
@@ -66,9 +66,15 @@ historical [audit report](phase0-audit-report.md) itself remains unchanged.
 
 ## Phase 2 - Task 2 Ryu controller and enterprise policy
 
+**Status: local implementation completed; Ubuntu validation pending.** The 53
+Phase 1 tests remain passing. New tests are tests/test_policy.py and
+tests/test_controller.py. config.py adds only host-identity policy/rule constants;
+Phase 1 network data, dataclasses/validator and topology.py stay unchanged.
+Ryu API/parsed-header stubs are confined to tests, not production fallbacks.
+
 - **Objectives:** replace the baseline lab app with the team's Ryu app, per-switch learning and Layer-3 policies.
 - **Files:** Codes/controller.py, policy.py, config.py; focused unit tests and contract/docs updates.
-- **Scope:** feature/table-miss event, Packet_In parsing, MAC maps, policy before any forwarding, Flow_Mod and Packet_Out, correct switch buffers, dynamic idle_timeout=5. Scope forwarding matches to preserve future TCP observation; inspect overlap with denied IPv4 traffic.
+- **Scope:** implemented features/table-miss and MAIN/DEAD events, Packet_In parsing, DPID-scoped MAC learning/movement, IPv4 policy before forwarding, Flow_Mod/Packet_Out and correct buffers (including ID zero), dynamic idle5; exact TCP fields preserve future tuple observation. No statistics/IDS logic.
 - **Dependencies:** explicit approval, Phase 1 contract; review C-02/C-03/C-04 and numeric priority proposal. Ryu remains isolated from pure policy logic.
 - **Acceptance:** policy decisions for Table 2 correct locally; separate MAC tables; no forwarding on deny; all dynamic entries idle5, table-miss persistent; no broad rules that evade future IDS. Full task acceptance requires every p.3 evidence item.
 - **Deliverables:** controller/policy implementation, pure unit results, Ubuntu evidence only when actually run.
@@ -127,11 +133,13 @@ historical [audit report](phase0-audit-report.md) itself remains unchanged.
 ## Requirements traceability matrix
 
 Historically all rows had implementation PLANNED and validation NOT STARTED in
-Phase 0. Phase 1 changes only Task 1 rows below: T1-01 through T1-04 have code and
+Phase 0. Phase 1 changed only Task 1 rows: T1-01 through T1-04 have code and
 local pure/fake tests, but no real runtime verification. T1-05 through T1-09 require
 actual Ubuntu evidence and remain planned. All other rows retain their original
-statuses. PLANNED is only a design mapping; a skeleton satisfies no requirement.
-No complete Task 1 row is VERIFIED. Phase 0 and current Phase 1 checks have
+statuses at that handoff. Phase 2 now changes only Task 2 rows: T2-01 through T2-10
+have local code/message/log checks; T2-11 through T2-13 still require actual flow
+table/expiry/protocol evidence. No complete Task 1 or Task 2 is VERIFIED. PLANNED
+is only a design mapping; a skeleton satisfies no requirement. Phase 0/1/2 checks have
 separate records in the local log.
 Future status vocabulary: NOT STARTED, PLANNED, IMPLEMENTED, LOCALLY TESTED,
 UBUNTU VALIDATION PENDING, VERIFIED. Local tests and Ubuntu evidence remain
@@ -159,19 +167,19 @@ always means a future real test, not a completed action.
 
 | ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
 |---|---|---|---|---|---|---|
-| T2-01 | Ryu controller.py; replace Task 1 lab app | p.2 Task 1; p.3 Task 2 | controller.py / Ryu app | Source review and Ubuntu Ryu launch | PLANNED | NOT STARTED |
-| T2-02 | Layer-2 learning switch, dynamically learn source MAC | p.3 items 1-2 | controller.py / Packet_In learning | Unit events; Ubuntu learning log | PLANNED | NOT STARTED |
-| T2-03 | Per-switch MAC-to-port mapping | p.3 item 3 | controller.py / mac_to_port | Distinct-DPID unit check and live logs | PLANNED | NOT STARTED |
-| T2-04 | Packet_In processing and appropriate dynamic forwarding rules | p.3 item 4 | controller.py / Packet_In, Flow_Mod, Packet_Out design | Fakes plus actual forwarding/flow tables | PLANNED | NOT STARTED |
-| T2-05 | All dynamic entries idle timeout 5 seconds except table-miss | p.3 item 5 | controller.py / rule construction | Inspect all rule types; actual idle expiry | PLANNED | NOT STARTED |
-| T2-06 | Inspect IPv4 for Table 2 Layer-3 policies | p.3 item 6 / Table 2 | policy.py / check_policy; controller.py | Policy unit matrix; Ubuntu packet tests | PLANNED | NOT STARTED |
-| T2-07 | h1,h2,h3,h4,h5 to h7 allowed | p.3 Table 2 | config.py; policy.py / allow rules | Unit checks each source; one representative live authorized host suffices | PLANNED | NOT STARTED |
-| T2-08 | h6 to h7 denied | p.3 Table 2 / Deliverables | policy.py; controller.py / policy DROP | Real denial and visible DROP match | PLANNED | NOT STARTED |
-| T2-09 | h6 still reaches a non-protected host | p.3 Deliverables | policy.py; controller.py / default forwarding | Actual h6 to selected non-h7 test | PLANNED | NOT STARTED |
-| T2-10 | MAC learning visible in controller log | p.3 Deliverables | controller.py / learning log | Capture real per-switch learned entries | PLANNED | NOT STARTED |
-| T2-11 | Forwarding rules and h6-h7 DROP visible via ovs-ofctl dump-flows | p.3 Deliverables | controller.py / flow construction | Actual OF1.3 dump-flows | PLANNED | NOT STARTED |
-| T2-12 | Dynamic forwarding idle_timeout=5 evidence; table-miss remains after expiry | p.3 Deliverables | controller.py / timeouts | Before/after idle flow dumps | PLANNED | NOT STARTED |
-| T2-13 | Switch OF1.3 operation evidence under team controller | p.3 Deliverables | topology.py; controller.py | Actual connection/protocol and rule evidence | PLANNED | NOT STARTED |
+| T2-01 | Ryu controller.py; replace Task 1 lab app | p.2 Task 1; p.3 Task 2 | controller.py / Ryu app | RyuApp/version/decorator declarations checked using test-only stubs; native Ryu launch pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-02 | Layer-2 learning switch, dynamically learn source MAC | p.3 items 1-2 | controller.py / Packet_In learning | Source learning and timestamped log unit checks passed; real learning evidence pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-03 | Per-switch MAC-to-port mapping | p.3 item 3 | controller.py / mac_to_port | Distinct-DPID tables, movement and reconnect/disconnect isolation tests passed; Ubuntu pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-04 | Packet_In processing and appropriate dynamic forwarding rules | p.3 item 4 | controller.py / Packet_In, Flow_Mod, Packet_Out design | Handler/message tests passed for known/unknown/group and buffer cases; native codec/forwarding pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-05 | All dynamic entries idle timeout 5 seconds except table-miss | p.3 item 5 | controller.py / rule construction | All dynamic ADD timeout arguments and table-miss exception locally checked; actual expiry pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-06 | Inspect IPv4 for Table 2 Layer-3 policies | p.3 item 6 / Table 2 | policy.py / check_policy; controller.py | Pure policy matrix and policy-before-forwarding tests passed; live packet tests pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-07 | h1,h2,h3,h4,h5 to h7 allowed | p.3 Table 2 | config.py; policy.py / allow rules | Each h1-h5 allow decision/forwarding path locally tested; representative authorized live test pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-08 | h6 to h7 denied | p.3 Table 2 / Deliverables | policy.py; controller.py / policy DROP | IPv4-only DROP fields/priority and absence of Packet_Out locally checked; actual blocking pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-09 | h6 still reaches a non-protected host | p.3 Deliverables | policy.py; controller.py / default forwarding | h6 nonprotected policy and forwarding path locally tested; real reachability pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-10 | MAC learning visible in controller log | p.3 Deliverables | controller.py / learning log | Learning log timestamp/DPID/MAC/port locally asserted; real controller capture pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T2-11 | Forwarding rules and h6-h7 DROP visible via ovs-ofctl dump-flows | p.3 Deliverables | controller.py / flow construction | Forwarding/policy message fields locally tested; ovs-ofctl flow-table evidence not obtained | PLANNED | UBUNTU VALIDATION PENDING |
+| T2-12 | Dynamic forwarding idle_timeout=5 evidence; table-miss remains after expiry | p.3 Deliverables | controller.py / timeouts | Timeout parameters locally tested; actual before/after expiry and persistent table-miss evidence pending | PLANNED | UBUNTU VALIDATION PENDING |
+| T2-13 | Switch OF1.3 operation evidence under team controller | p.3 Deliverables | topology.py; controller.py | OFP_VERSION declaration locally checked; real switch OpenFlow 1.3 operation not tested | PLANNED | UBUNTU VALIDATION PENDING |
 
 ### Task 3 - Traffic Generation and Network Monitoring
 

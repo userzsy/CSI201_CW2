@@ -1,8 +1,9 @@
-# Local validation log - Phase 0 and Phase 1
+# Local validation log - Phases 0, 1 and 2
 
 Sections A-J and the original handoff inventory below are the preserved historical
-Phase 0 record. Current Phase 1 results are appended in section K; older statements
-about skeletons, untracked files and no commit/push describe that earlier boundary.
+Phase 0 record. Phase 1 results are preserved in section K; current Phase 2 results
+are appended in section L. Older skeleton/status/stop instructions describe their
+historical boundary rather than the subsequently authorized phase.
 
 Date: **2026-11-23**, user timezone Asia/Shanghai. Scope: Windows local
 initialization/design only. These are fresh checks from this session, not archived
@@ -258,3 +259,102 @@ observation ownership/timing, and required-roster statistics completeness. Also
 retain the experiment/Experiment submission spelling question. None is silently
 implemented in Phase 1. **Stop after local completion, the authorized two commits
 and GitHub synchronization; do not start Phase 2.**
+
+## L. Phase 2 local validation
+
+Date: **2026-11-23**, Asia/Shanghai. The user explicitly authorized Task 2 only,
+its local tests/documentation, commit and push. This record is sealed before the
+Phase 2 commit; the resulting commit hash and push outcome are reported in the
+session handoff, avoiding a self-referential follow-up documentation commit.
+
+### Preflight and source review
+
+Before Phase 2 edits, main, origin/main and the remote main ref all matched
+`940dd007de8438017ca08d74edbfa14b6d0b8608`; working tree clean, origin
+`https://github.com/userzsy/CSI201_CW2.git`. Phase 1 implementation and its 53 tests
+were present; a fresh baseline run passed all 53 in 0.330 seconds. The preceding
+Phase 0 commit remains `446745f27fa0b41f5084e425a445ac6f6de70d5f`.
+
+Re-read project instructions, source contracts, historical audit and relevant
+code/docs. Original PDF p.3 was reviewed as extracted text and an in-memory page
+render: Table 2 allows h1-h5 to h7, denies h6 to h7 and explicitly preserves h6
+to a non-protected host. Dynamic idle5 excludes table-miss. Source PDF remains
+431626 bytes, SHA256
+`D0D4A11F04DB0F58383AC24FF52AF58B3DC6B4262EDCCFADC7A4DB8B75D6C941`.
+
+API review consulted the primary
+[Ryu OpenFlow 1.3 reference](https://ryu.readthedocs.io/en/latest/ofproto_v1_3_ref.html),
+[Ryu application API](https://ryu.readthedocs.io/en/latest/ryu_app_api.html),
+[upstream simple_switch_13.py](https://github.com/faucetsdn/ryu/blob/master/ryu/app/simple_switch_13.py)
+and [IP protocol constants](https://github.com/faucetsdn/ryu/blob/master/ryu/lib/packet/in_proto.py).
+These support the API design review, not compatibility proof for an uninspected
+course VM installation. No Ryu or other package was installed.
+
+### Commands and local results
+
+Used the same existing bundled Python **3.12.14** executable recorded in section K.
+Its directory was prepended to PATH and PYTHONIOENCODING=utf-8 set only in the
+temporary command process; no global configuration changed. From the repository:
+
+```powershell
+python --version
+python -m compileall -q Codes tests
+python -m unittest discover -s tests -v
+```
+
+Compilation passed, exit 0. Full Phase 2 suite: **93 tests passed, 0 failures,
+0 errors, 0 skips**, final run 0.646 seconds (initial Phase 2 run 0.631 seconds).
+The final run followed the last Python docstring edit. This includes all 53 unchanged Phase 1 tests,
+13 policy tests and 27 controller tests. Parameterized subtests do not inflate
+the test-method count. No real network operation, Mininet startup, Ryu dispatcher
+or Open vSwitch command ran.
+
+| Check ID | Executed local check | Result and boundary |
+|---|---|---|
+| P2-POLICY | Table 2's five explicit allows and denial; all h6 nonprotected targets; h8; unknown/reverse/invalid addresses; deterministic frozen decisions; import guard | 13 tests passed; pure config/stdlib logic, no ARP API or extra h8/Guest restriction |
+| P2-CONTROLLER | Actual handler code with temporary Ryu API and parsed-header stubs; version/event declarations; per-DPID learning and log fields; movement/reconnect/disconnect | 27 controller tests passed overall; stubs do not implement Ryu codecs, event dispatch, switch processing or expiry |
+| P2-FLOWS | Persistent table-miss parameters; cookie-scoped movement deletes; policy before forwarding; IPv4-only DROP; ARP separation; full TCP key; ICMP/UDP/L2 scoping | Message-field assertions passed; priority DROP100 > forwarding10 > table-miss0, all dynamic ADD idle5; real flow tables pending |
+| P2-BUFFER | Known/unknown/group destinations; valid buffer IDs 0 and 42; unbuffered data; buffered DROP; missing TCP header; same-ingress suppression | Handler assertions passed; buffered Flow_Mod path sends no duplicate Packet_Out; unknown/group FLOOD never cached |
+| P2-REGRESSION | Existing config/topology suite | All 53 tests passed; no Phase 1 source/test rewrite |
+| P2-STATIC | AST documentation/return annotations, Phase 1 executable AST, runtime address duplication, local Markdown paths and RTM comparison | 89 class/function definitions documented in Chinese and 72 function return annotations across five Python files; original config executable AST retained; no production IP/MAC duplication; 94 RTM IDs retained with only 13 T2 rows changed |
+| P2-PROTECTED | SHA256 of PDF and historical audit; source/test comparison | PDF hash above unchanged; audit SHA256 CE21B4481A6766D5188FB40737A83B4C55CA9A85F0958021E45C1C444A733747; topology and old tests unchanged |
+
+An additional stdlib symtable check resolved every referenced global name against
+the imported module or builtins in the five Python files above. The controller
+used the same isolated test-only Ryu surface; this is not a native import check.
+
+Production controller.py imports real Ryu and deliberately has no fake fallback.
+The test loader patches sys.modules only while loading a distinct test module,
+then restores it. ParsedPacket returns injected header objects and FakeParser
+records constructor arguments; neither validates packet bytes or wire messages.
+The pure-policy subprocess rejects Ryu/Mininet imports. Test expected address
+literals are independent policy oracles, not duplicated runtime configuration.
+
+### Scope and remaining evidence
+
+Modified: AGENTS.md; Codes/config.py, policy.py and controller.py; README.md;
+docs/architecture.md, interface-contracts.md, implementation-plan.md and this log.
+Created: tests/test_policy.py and tests/test_controller.py. Meaningful Chinese
+docstrings/comments cover every new module/class/function and the non-obvious
+policy, MAC, buffer, priority, timeout and TCP matching decisions.
+
+Phase 1 config dataclasses, NETWORK_CONFIG and validation remain unchanged;
+config.py adds Task 2 identity/priority/timeout/cookie constants and updates its
+module description. topology.py, existing tests, the PDF and historical Phase 0
+audit report remain unchanged. Task 3-5 modules remain docstring-only skeletons.
+Only the 13 Task 2 RTM rows are updated: T2-01..T2-10 IMPLEMENTED / LOCALLY TESTED /
+UBUNTU VALIDATION PENDING; T2-11..T2-13 actual evidence remains pending. Task 2 is
+not marked VERIFIED, and other RTM rows retain their Phase 1 text/status.
+
+Still pending on the module-provided Ubuntu environment: actual Ryu import/start
+and event dispatch, Ethernet/IPv4/TCP byte decoding, OpenFlow serialization and
+1.3 negotiation, s1-s3 connections and per-switch learning logs, ARP/ICMP/TCP
+reachability with h1-h5 allowed and h6-h7 denied while h6-other and h8 work,
+ovs-ofctl rule/priority/match evidence, MAC movement behavior and actual idle5
+expiry with table-miss remaining. Task 1 universal pingall with the lab controller
+is separate from policy-enabled Task 2. No screenshot/CSV/runtime evidence or
+test result is fabricated. No package, VM, WSL, Docker or OS setting change.
+
+Tuple reuse/retention, mitigation state/error/idempotency, effective-block
+observation ownership/timing and required-roster statistics remain later-phase
+audit work. **Stop after Phase 2 commit/push; do not start Tasks 3, 4 or 5.**
