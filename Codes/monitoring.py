@@ -38,6 +38,34 @@ CSV_SCHEMAS = {"flow_stats.csv": FLOW_COLUMNS, "port_stats.csv": PORT_COLUMNS,
                "monitoring_intervals.csv": INTERVAL_COLUMNS}
 
 
+def network_active_snapshot(interval_rows: list) -> dict:
+    """复用已排除 table-miss 的 switch-local 计数；仅完整配置 roster 才有网络总数。
+
+    返回完整标志/各交换机计数/总数；重复或非法完整行抛 ValueError，不用缺失值补0。
+    Task 5 与现有图表共用此处，不再次按逻辑 TCP tuple 去重实际交换机条目。
+    """
+    required = {f"{int(s.dpid,16):016x}" for s in config.NETWORK_CONFIG.switches}
+    counts, seen = {}, set()
+    complete = True
+    for row in interval_rows:
+        switch = row["switch_id"]
+        if switch in seen:
+            raise ValueError("重复 switch-local interval 行")
+        seen.add(switch)
+        if row["sample_status"] != "COMPLETE":
+            complete = False
+            continue
+        value = row["active_flows"]
+        if isinstance(value, str) and value.isdecimal():
+            value = int(value)
+        if type(value) is not int or value < 0:
+            raise ValueError("完整 snapshot 的 active_flows 必须为非负整数")
+        counts[switch] = value
+    complete = complete and seen == required and set(counts) == required
+    return dict(complete=complete, switch_counts=counts,
+                active_openflow_flows=sum(counts.values()) if complete else None)
+
+
 def _utc() -> str:
     """记录 UTC 时区时间；增量计算只用同一进程的 monotonic 时间。"""
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -378,10 +406,7 @@ def generate_graphs(directory: Path, run_id: Optional[str] = None) -> tuple:
         if previous_time is not None and x <= previous_time:
             raise ValueError("CSV interval 时间必须递增")
         previous_time = x
-        complete = set(group) == required and all(row["sample_status"] == "COMPLETE" for row in group.values())
-        count = sum(int(row["active_flows"]) for row in group.values()) if complete else None
-        if complete and any(int(row["active_flows"]) < 0 for row in group.values()):
-            raise ValueError("CSV active_flows 不能为负")
+        count = network_active_snapshot(list(group.values()))["active_openflow_flows"]
         active.append((x, count))
         for switch in traffic:
             row = group.get(switch)

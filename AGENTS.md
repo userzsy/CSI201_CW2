@@ -3,11 +3,11 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 4 only**, explicitly approved on 2026-11-23.
-Implement Task 4 flow tracking/IDS/mitigation and required controller/config/test
-changes; preserve Phases 1-3. Task 5 remains unimplemented. The current instruction
-authorizes the Phase 4 commit and push to origin/main after successful local checks.
-Task 5 and all later phases
+Current authorized scope: **Phase 5 only**, explicitly approved on 2026-11-23.
+Implement Task 5 orchestration/metrics and necessary integration/test changes;
+preserve Phases 1-4. Real Ubuntu experiments remain pending and must not run here.
+The current instruction authorizes the Phase 5 commit and push to origin/main
+after successful local checks. Phase 6 and all later phases
 require review and explicit user approval before starting.
 Never infer approval for the next phase from completion of the current one.
 

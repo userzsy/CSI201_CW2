@@ -3,7 +3,7 @@
 仅依赖 dataclasses、ipaddress 等 Python 标准库，可在 Windows 独立验证。
 主机取自 PDF p.1 Table 1，连线与控制器取自 p.2 Fig.1；Task 2 仅追加主机身份策略、
 流表优先级和超时；Task 3 追加流量/服务器/监控设置。不改变 Phase 1 配置，
-Task 4 追加 IDSConfig 初始工程值；不定义 Task 5 性能实验参数。
+Task 4 追加 IDSConfig 初始工程值；Task 5 追加经过校验的 ExperimentConfig 编排参数。
 测试使用独立转录的原文数据核对本模块，避免自证。
 """
 
@@ -339,3 +339,51 @@ class IDSConfig:
 
 
 IDS_SETTINGS = IDSConfig()
+
+
+@dataclass(frozen=True)
+class ExperimentConfig:
+    """Task 5 编排初始参数；五次是原文 p.5 要求，其余默认值尚待 Ubuntu 校准。
+
+    IDS 窗口与 OpenFlow poll 分开；不在配置构造时启动进程/网络或写结果。
+    """
+
+    runs: int = 5
+    startup_timeout_s: float = 30.0
+    event_poll_s: float = 0.1
+    ids_interval_s: float = IDS_SETTINGS.monitoring_interval_s
+    poll_interval_s: float = MONITORING_SETTINGS.poll_interval_s
+    high_duration_s: float = 20.0
+    low_duration_s: float = 10.0
+    normal_duration_s: float = 2.0
+    probe_duration_s: float = 2.0
+    rtt_duration_s: float = 5.0
+    rtt_samples: int = 5
+    icmp_rate_pps: float = TRAFFIC_SETTINGS.packet_rate_pps
+    normal_rate_pps: float = TRAFFIC_SETTINGS.packet_rate_pps
+    low_rate_per_s: float = IDS_SETTINGS.low_rate_connections_per_s
+    high_rate_per_s: float = IDS_SETTINGS.high_rate_connections_per_s
+    port: int = SERVER_SETTINGS.port
+    payload_size: int = TRAFFIC_SETTINGS.payload_size
+
+    def __post_init__(self) -> None:
+        """纯校验正数、样本数和速率关系；非法值抛 ValueError，无运行副作用。"""
+        positive = (self.startup_timeout_s, self.event_poll_s, self.ids_interval_s, self.poll_interval_s,
+                    self.high_duration_s, self.low_duration_s, self.normal_duration_s, self.probe_duration_s,
+                    self.rtt_duration_s, self.icmp_rate_pps, self.normal_rate_pps,
+                    self.low_rate_per_s, self.high_rate_per_s)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in positive):
+            raise ValueError("实验时间/速率必须为有限正数")
+        if type(self.runs) is not int or self.runs < 1 or type(self.rtt_samples) is not int or self.rtt_samples < 2:
+            raise ValueError("runs 必须为正整数，RTT 至少请求两个样本")
+        if not self.low_rate_per_s <= IDS_SETTINGS.threshold_new_flows_per_s < self.high_rate_per_s:
+            raise ValueError("低/高速必须分别不高于/高于初始 IDS 阈值")
+        if type(self.port) is not int or not 1 <= self.port <= 65535:
+            raise ValueError("实验 TCP port 必须为 1..65535")
+        if type(self.payload_size) is not int or not 1 <= self.payload_size <= SERVER_SETTINGS.max_payload_size:
+            raise ValueError("实验 payload 超出服务上限")
+        if math.ceil(self.icmp_rate_pps * self.rtt_duration_s) < self.rtt_samples:
+            raise ValueError("RTT 时长/速率不足以发送请求样本数")
+
+
+EXPERIMENT_SETTINGS = ExperimentConfig()

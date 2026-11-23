@@ -2,7 +2,7 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 0 completed. Phases 1-4 local implementation completed;
+**CURRENT STATUS: Phase 0 completed. Phases 1-5 local implementation completed;
 Ubuntu integration pending.**
 
 **CURRENT ENVIRONMENT: Windows local development only.**
@@ -12,11 +12,12 @@ IPv4 policies and the Ryu OpenFlow 1.3 learning switch. Config, topology and pol
 import without network libraries. The real controller requires Ryu; Windows tests
 load it using test-only API/parsed-header stubs. Task 3 traffic/server/monitoring
 uses the standard library and namespace adapters. Task 4 adds pure flow tracking,
-confirmed-generation IDS and scoped automatic mitigation. All 207 local tests pass.
-Task 5 experiment remains a docstring-only skeleton.
+confirmed-generation IDS and scoped automatic mitigation. Task 5 now coordinates
+owned processes, policy-aware functional checks and five independent performance
+runs. All 266 local tests pass; orchestration uses mocks and temporary directories.
 Not yet completed: actual Mininet deployment, Ryu runtime validation,
 OpenFlow integration, real IDS experiments and performance measurements. No real
-network functionality has passed testing. Task 5 requires explicit user approval.
+network functionality has passed native testing. Phase 6 requires explicit approval.
 
 ## Purpose and authoritative specification
 
@@ -75,10 +76,11 @@ no additional third-party package is assumed or authorized.
 
 Auxiliary modules are engineering organization: `config.py` implements frozen
 Task 1 dataclasses, NETWORK_CONFIG/validation, Task 2 settings, Task 3 defaults and
-Task 4 IDSConfig;
+Task 4 IDSConfig and Task 5 ExperimentConfig;
 `policy.py` implements pure PolicyAction/PolicyDecision/check_policy; `flow_tracker.py`
 implements immutable keys, SYN/statistics confirmation, generations and fixed windows; `tcp_server.py`
-implements the h7 TCP service; `__init__.py` enables package organization. All additional
+implements the h7 TCP service; `runtime.py` supplies standard-library run/status/event
+coordination; `__init__.py` enables package organization. All additional
 submitted files must be described in the final report (p.6).
 
 Task 5 p.5 names `experiment.py`; the submission list p.6 names `Experiment.py`.
@@ -103,6 +105,7 @@ CSI201_CW2/
 |   |-- policy.py
 |   |-- flow_tracker.py
 |   |-- tcp_server.py
+|   |-- runtime.py
 |   `-- results/.gitkeep
 |-- tests/
 |   |-- .gitkeep
@@ -114,6 +117,8 @@ CSI201_CW2/
 |   |-- test_monitoring.py
 |   |-- test_flow_tracker.py
 |   |-- test_ids_controller.py
+|   |-- test_performance_metrics.py
+|   |-- test_experiment_orchestration.py
 |   `-- test_topology_config.py
 |-- docs/
 |   |-- reference/Coursework_II.pdf
@@ -140,17 +145,17 @@ evidence needed to execute and assess the coursework.
 | 2 | Task 2 Ryu learning and enterprise policies | Locally completed; Ubuntu validation pending |
 | 3 | Task 3 traffic generation and monitoring | Locally completed; Ubuntu validation pending |
 | 4 | Task 4 IDS, mitigation, recovery | Locally completed; Ubuntu validation pending |
-| 5 | Task 5 integration and five-run evaluation | Explicit approval required |
+| 5 | Task 5 integration and five-run evaluation | Locally completed; real functional/five-run evidence pending |
 | 6 | Complete local code review and validation | Explicit approval required |
 
 See [implementation-plan.md](docs/implementation-plan.md) for acceptance criteria,
 the full requirements traceability matrix (RTM), submission rules, and unresolved
 issues. See [architecture.md](docs/architecture.md) for design/risk decisions and
-[interface-contracts.md](docs/interface-contracts.md) for proposed public interfaces
+[interface-contracts.md](docs/interface-contracts.md) for public interfaces
 and schemas. config/topology/policy/Task 2 controller contracts are implemented;
-Task 3-4 APIs are implemented as documented; Task 5 APIs remain designs.
+Task 3-5 APIs are implemented as documented; real course-VM execution is pending.
 
-Windows checks use compileall and standard-library unittest. The current 207 tests
+Windows checks use compileall and standard-library unittest. The current 266 tests
 cover independently transcribed source values, invalid configuration, dependency
 injection, API arguments, inventory/failure cleanup, pure policies and controller
 matching/buffers/MAC/disconnection behavior, traffic/server lifecycle and monitoring.
@@ -348,8 +353,73 @@ share run/event/cookie and preserve request/Barrier/removal/error timings. Missi
 optional times are blank. The existing single writer flushes records; no extra
 scheduler or fake low-rate alert rows. Exact schema/state/API and the four historical
 audit-risk resolutions are in [interface-contracts.md](docs/interface-contracts.md).
-Future Task 5 owns actual traffic onset/probe observations separately; no Task 5
-or five-run metric has been implemented. See [Phase 4 validation](docs/local-validation-log.md#n-phase-4-local-validation).
+This records the Phase 4 boundary. Phase 5 implements runner launch/probe journals
+separately, as described below. See [Phase 4 validation](docs/local-validation-log.md#n-phase-4-local-validation).
+
+## Task 5 integration and performance evaluation
+
+The following commands are for the supplied Ubuntu VM and **have not been run here**.
+Use its existing dependencies; the runner requires Linux/root and an unused
+configured controller endpoint. From the repository root:
+
+```bash
+sudo python3 Codes/experiment.py --mode functional
+sudo python3 Codes/experiment.py --mode performance --runs 5
+sudo python3 Codes/experiment.py --mode all --runs 5
+python3 Codes/experiment.py --help
+```
+
+`all` executes the full functional workflow once, then starts five fresh
+Ryu/Mininet/server/IDS/monitoring/tracker instances. Each evaluation gets a UUID
+directory at `Codes/results/runtime/<evaluation_id>/`; its `functional` and
+`run_01` through `run_05` directories have independent run UUIDs and manifests.
+Ryu stdout/stderr is captured in controller.log. Readiness requires a healthy
+owned PID, its actual Linux LISTEN socket, expected connected s1-s3 DPIDs and a
+fresh complete monitoring interval. A PID alone is insufficient. h7's existing
+server API confirms its listener before traffic starts.
+
+Functionality checks configured hosts/MAC learning, h1/h3->h7 allow, h6->h7 deny,
+h6->h1 allow, ICMP, normal TCP/server responses, flow/port CSV, low-rate no-alert,
+high-rate alert/rate/Barrier/scoped DROP in actual Flow Statistics, blocked h8,
+legitimate h1 during mitigation, actual FlowRemoved and restored h8. Abnormal
+traffic stops before recovery. Integrated acceptance does not use pingall;
+Task 1's unrestricted baseline uses the separate permitted lab controller.
+
+| Required per-run metric | Implemented definition |
+|---|---|
+| average_rtt_ms | Arithmetic mean of at least two exact successful h1->h7 ping samples before abnormal traffic; retain losses/raw replies |
+| active_openflow_flows | Peak sum of s1+s2+s3 switch-local non-table-miss entries over complete snapshots; preserve full series and supplementary mean |
+| intrusion_detection_time_ms | (controller ALERT ns - runner timestamp immediately before launching high-rate generator) / 1,000,000 |
+| mitigation_response_time_ms | (same event/cookie Barrier Reply ns - detection ns) / 1,000,000 |
+
+Elapsed timing uses integer monotonic_ns from the same host OS/boot/time namespace;
+UTC ISO 8601 is for display. The runner launch marker follows the explicit Phase 5
+request and includes dispatch overhead; it is not an actual first-SYN timestamp.
+Barrier Reply is the requested installation marker; failed-packet probes remain
+separate functional evidence. Installed policy/DROP and zero-packet entries count;
+table-miss and incomplete snapshots do not become invented active counts.
+
+Only real execution produces `Codes/results/task5/performance_runs.csv` and
+`performance_summary.csv`. All attempts remain visible, including FAILED,
+INCOMPLETE and NOT_RUN rows, with missing metrics empty. An evaluation ID separates
+appended histories. Four means and sample standard deviations (n-1) are published
+only for exactly five independent complete runs; `--runs` supports other trial
+counts without declaring a valid five-run evaluation. Raw JSONL, CSV, worker JSON,
+RTT samples, full active series and final status remain in each run directory.
+
+CLI options include `--startup-timeout 30`, `--monitoring-interval 5` (IDS window),
+`--poll-interval 2` (OpenFlow statistics), `--results-dir Codes/results`,
+`--high-rate 10`, `--low-rate 1`, `--traffic-duration 20`, `--normal-rate 10`,
+`--port 5001`, `--payload-size 128` and `--rtt-samples 5`. These are engineering
+defaults requiring native calibration. Output paths must stay under Codes/results.
+Import/help does not start resources. Failures report INCOMPLETE/nonzero exit;
+cleanup attempts traffic, server, monitoring ACK, Mininet, Ryu and logs in order,
+retaining the original error alongside any cleanup errors. Ryu receives SIGINT,
+then terminate/kill only after timeouts. No global service or process cleanup runs.
+
+Exact schemas are in [interface-contracts.md](docs/interface-contracts.md), and
+fresh local evidence is in [Phase 5 validation](docs/local-validation-log.md#o-phase-5-local-validation).
+No real functional demonstration or five-run performance evaluation is claimed.
 
 Future approved Ubuntu validation must use the course VM. First inventory its
 Python/Ryu/Mininet/OVS and plotting tools without installing packages. Then capture

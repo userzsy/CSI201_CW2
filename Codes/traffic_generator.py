@@ -10,6 +10,7 @@ import argparse
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -26,6 +27,9 @@ if __package__:
     from . import config
 else:
     import config
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def utc_now() -> str:
@@ -68,7 +72,7 @@ class TrafficResult:
 
 def validate_parameters(mode: str, source: str, destination: str, rate: float,
                         duration: float, port: int, payload_size: int,
-                        count: Optional[int] = None) -> None:
+                        count: Optional[int] = None, source_port_start: Optional[int] = None) -> None:
     """纯校验所有 CLI/API 参数；非法值抛 ValueError，且先于创建进程/socket。"""
     if mode not in ("icmp", "tcp", "high-rate-tcp"):
         raise ValueError("mode 必须为 icmp/tcp/high-rate-tcp")
@@ -85,10 +89,15 @@ def validate_parameters(mode: str, source: str, destination: str, rate: float,
         raise ValueError("count 仅用于 ICMP，且必须为正整数")
     if mode != "icmp" and destination != config.PROTECTED_SERVER_HOST:
         raise ValueError("Task 3 TCP 目的必须为 h7")
+    if source_port_start is not None and mode != "high-rate-tcp":
+        raise ValueError("source-port-start 仅用于逐连接 TCP")
     if mode == "high-rate-tcp":
         if source != "h8":
             raise ValueError("高速安全实验源必须为 h8")
-        budget = config.TRAFFIC_SETTINGS.last_source_port - config.TRAFFIC_SETTINGS.first_source_port + 1
+        first = config.TRAFFIC_SETTINGS.first_source_port if source_port_start is None else source_port_start
+        if type(first) is not int or not config.TRAFFIC_SETTINGS.first_source_port <= first <= config.TRAFFIC_SETTINGS.last_source_port:
+            raise ValueError("source-port-start 超出配置源端口池")
+        budget = config.TRAFFIC_SETTINGS.last_source_port - first + 1
         if math.ceil(rate * duration) > budget:
             raise ValueError("连接尝试预算超过不复用源端口的可用范围")
 
@@ -104,32 +113,98 @@ def _stop_process(process: Any) -> None:
             process.wait(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
 
 
-def _run_host(source_host: Any, mode: str, destination: str, rate: float,
-              duration: float, port: int, payload_size: int, count: Optional[int] = None) -> TrafficResult:
-    """Mininet 适配边界：验证 Host 名称后用 argv 启动 worker，返回其 JSON 结果。
+class TrafficJob:
+    """Task 5 拥有的 namespace 子进程句柄；wait/stop 共用实际 JSON 解码和幂等清理。
 
-    进程启动/非零退出/结果格式错误抛异常；中断或超时仍清理本任务，不伪造成功。
+    reserved_until 是预留端口范围的末端（不包含），使同 run 后续低/高/探测任务不重用。
+    """
+
+    def __init__(self, process: Any, duration: float, launched_monotonic_ns: int,
+                 reserved_until: Optional[int] = None) -> None:
+        """保存已启动进程/时长/派发时刻，无额外启动；异常仍由拥有者清理。"""
+        self.process, self.duration = process, duration
+        self.launched_monotonic_ns, self.reserved_until = launched_monotonic_ns, reserved_until
+        self.finished = False
+        self.result = None
+        self.error = None
+
+    def wait(self, timeout: Optional[float] = None) -> TrafficResult:
+        """有界 communicate 并解析真实 worker 结果；失败传播，finally 清理，不伪造结果。"""
+        if self.finished:
+            if self.error is not None:
+                raise self.error
+            return self.result
+        try:
+            output, error = self.process.communicate(timeout=self.duration + 2 * config.SERVER_SETTINGS.shutdown_timeout_s if timeout is None else timeout)
+            if self.process.returncode != 0:
+                raise RuntimeError(f"流量 worker 失败: {error.strip()}")
+            self.result = TrafficResult(**json.loads(output))
+            return self.result
+        except BaseException as error:
+            self.error = error
+            raise
+        finally:
+            try:
+                _stop_process(self.process)
+            except BaseException:
+                if self.error is None:
+                    raise
+                LOGGER.exception("流量清理失败，保留原始异常")
+            finally:
+                self.finished = True
+                for stream in (self.process.stdout, self.process.stderr):
+                    if stream is not None:
+                        stream.close()
+
+    def stop(self) -> Optional[TrafficResult]:
+        """请求已有 worker 优雅停止，返回实际结果或已结束失败任务的 None。
+
+        communicate 排空 JSON 管道；必要时 wait 强制清理，进程/解码/清理异常传播。
+        """
+        if self.finished:
+            return self.result
+        if self.process.poll() is None:
+            self.process.terminate()
+        return self.wait(config.SERVER_SETTINGS.shutdown_timeout_s)
+
+
+def start_traffic(source_host: Any, mode: str, destination: str, rate: float,
+                  duration: float, port: int = config.SERVER_SETTINGS.port,
+                  payload_size: int = config.TRAFFIC_SETTINGS.payload_size, count: Optional[int] = None,
+                  source_port_start: Optional[int] = None) -> TrafficJob:
+    """只在源 Host.popen 启动异步任务，返回归调用方拥有的句柄；先验证所有参数。
+
+    launched_monotonic_ns 紧邻 popen 派发；它不是子进程首次 SYN 的精确时间。
     """
     source = source_host.name
-    validate_parameters(mode, source, destination, rate, duration, port, payload_size, count)
+    validate_parameters(mode, source, destination, rate, duration, port, payload_size, count, source_port_start)
     argv = [config.TRAFFIC_SETTINGS.python_command, str(Path(__file__).resolve()),
             "--mode", mode, "--source", source, "--destination", destination,
             "--rate", str(rate), "--duration", str(duration), "--port", str(port),
             "--payload-size", str(payload_size)]
     if count is not None:
         argv.extend(["--count", str(count)])
+    if source_port_start is not None:
+        argv.extend(["--source-port-start", str(source_port_start)])
+    reserved_until = None
+    if mode == "high-rate-tcp":
+        first = config.TRAFFIC_SETTINGS.first_source_port if source_port_start is None else source_port_start
+        reserved_until = first + math.ceil(rate * duration)
+    launched_ns = time.monotonic_ns()
     process = source_host.popen(argv, shell=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, encoding="utf-8")
+    return TrafficJob(process, duration, launched_ns, reserved_until)
+
+
+def _run_host(source_host: Any, mode: str, destination: str, rate: float,
+              duration: float, port: int, payload_size: int, count: Optional[int] = None,
+              source_port_start: Optional[int] = None) -> TrafficResult:
+    """原同步 API 仍等待同一个异步适配器；不复制 worker/生成/清理业务逻辑。"""
+    job = start_traffic(source_host, mode, destination, rate, duration, port, payload_size, count, source_port_start)
     try:
-        output, error = process.communicate(timeout=duration + 2 * config.SERVER_SETTINGS.shutdown_timeout_s)
-        if process.returncode != 0:
-            raise RuntimeError(f"流量 worker 失败: {error.strip()}")
-        return TrafficResult(**json.loads(output))
+        return job.wait()
     finally:
-        _stop_process(process)
-        for stream in (process.stdout, process.stderr):
-            if stream is not None:
-                stream.close()
+        job.stop()
 
 
 def run_icmp(source_host: Any, destination: str, packet_rate_pps: float = config.TRAFFIC_SETTINGS.packet_rate_pps,
@@ -150,10 +225,11 @@ def run_high_rate_tcp(source_host: Any, destination: str = "h7",
                       connection_rate_per_s: float = config.TRAFFIC_SETTINGS.connection_rate_per_s,
                       duration_s: float = config.TRAFFIC_SETTINGS.duration_s,
                       port: int = config.SERVER_SETTINGS.port,
-                      payload_size: int = config.TRAFFIC_SETTINGS.payload_size) -> TrafficResult:
+                      payload_size: int = config.TRAFFIC_SETTINGS.payload_size,
+                      source_port_start: Optional[int] = None) -> TrafficResult:
     """h8 的有界逐连接实验；每次不同源端口，失败照常记录，不产生 IDS/缓解逻辑。"""
     return _run_host(source_host, "high-rate-tcp", destination, connection_rate_per_s,
-                     duration_s, port, payload_size)
+                     duration_s, port, payload_size, source_port_start=source_port_start)
 
 
 def _exchange(client: Any, payload: bytes) -> None:
@@ -189,7 +265,8 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
             if stop.is_set() or clock() >= deadline:
                 break
             if client is None:
-                source_port = (config.TRAFFIC_SETTINGS.first_source_port + result.attempts
+                first_port = getattr(options, "source_port_start", None)
+                source_port = ((config.TRAFFIC_SETTINGS.first_source_port if first_port is None else first_port) + result.attempts
                                if options.mode == "high-rate-tcp" else 0)
                 result.attempts += 1
                 record = dict(source_port=source_port, started_at=utc_now(), connected=False, error="")
@@ -284,13 +361,14 @@ def main(argv: Optional[list] = None) -> None:
     parser.add_argument("--port", type=int, default=config.SERVER_SETTINGS.port)
     parser.add_argument("--payload-size", type=int, default=config.TRAFFIC_SETTINGS.payload_size)
     parser.add_argument("--count", type=int)
+    parser.add_argument("--source-port-start", type=int, help="high-rate-tcp: reserve distinct ports across jobs in one run")
     options = parser.parse_args(argv)
     if options.rate is None:
         options.rate = (config.TRAFFIC_SETTINGS.connection_rate_per_s if options.mode == "high-rate-tcp"
                         else config.TRAFFIC_SETTINGS.packet_rate_pps)
     try:
         validate_parameters(options.mode, options.source, options.destination, options.rate,
-                            options.duration, options.port, options.payload_size, options.count)
+                            options.duration, options.port, options.payload_size, options.count, options.source_port_start)
     except ValueError as error:
         parser.error(str(error))
     ensure_namespace(options.source)

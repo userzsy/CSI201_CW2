@@ -1,8 +1,8 @@
 # NetGuardian architecture - Phase 0 design with Phase 1-4 implementation
 
 Phases 1-4 implement network/topology, policy/Ryu app, traffic/server/monitoring
-and IDS/mitigation; local contracts are recorded in section B. Task 5 remains a
-design proposal. All real Ubuntu network validation is pending. The original
+and IDS/mitigation; Phase 5 implements system orchestration and performance
+calculation with mock-only local validation. All real Ubuntu network validation is pending. The original
 [PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
 coursework requirement; **B** denotes a proposed engineering decision; **C** denotes
 an unresolved issue. Page references use physical/printed PDF pages, 1-11.
@@ -246,15 +246,16 @@ callbacks cannot mutate a newer event. FlowRemoved supplies controller receive
 monotonic time, reason and switch duration; a missing callback followed by complete
 post-install absence records observation only, not a made-up expiry.
 
-F-05 event attribution is resolved as a contract: controller owns real ALERT,
+F-05 event attribution is implemented: controller owns real ALERT,
 request, Barrier and removal records in security_events.csv, linked by run/event/
-cookie. Future experiment owns actual traffic-start/probe observations in separate
+cookie. Phase 5 experiment owns launch/probe observations in separate
 storage, with the same clock/IDs; it must never write controller CSV or invent a
 controller-side failed-probe event. Barrier-confirmed minus detected time is the
 requested ordered-installation marker. It does not prove an end-to-end packet
 failed or supply an exact synchronized switch-expiry timestamp. Actual flow dumps,
-h8/legitimate probes and measurement bounds remain future Ubuntu/Task 5 work.
-No Task 5 producer, measurements or five-run results are implemented now.
+h8/legitimate probes remain pending Ubuntu execution. Phase 5 implements these
+producers and the explicitly requested runner-launch/Barrier metric definitions;
+no real measurements or five-run results exist.
 
 F-06 required-roster/missing-port completeness stays as implemented in Phase 3;
 IDS additionally filters to source ingress instead of summing all-switch stats.
@@ -331,11 +332,12 @@ prove Ryu event timing, Mininet namespaces, OVS rules, or wire behavior.
    disconnection and stale callbacks have distinct state handling. A post-install
    complete stats absence can clear stale state without inventing expiry time.
    Actual h8 blocking and legitimate continuity still require course-VM evidence.
-9. **Five runs (A p.5).** Functional suite once, then five isolated runs with fresh
+9. **Five runs (A p.5; implemented Phase 5).** Functional suite once, then five isolated runs with fresh
    network/controller state, learning tables, trackers, counters, processes and
    separate directories. Normal authorized-client RTT first; capture the chosen
    active non-table-miss rule metric; start abnormal traffic, time alert and
-   effective block; verify continuity and recovery, then clean up. Record each
+   Barrier confirmation, then clean up. Continuity/recovery belong to the single
+   functional workflow rather than being repeated five times. Record each
    metric and its five-run arithmetic mean. Failed/missing runs stay visible and
    must be resolved; do not relabel a repeated sample as an independent run.
 
@@ -347,14 +349,66 @@ time runs from abnormal-traffic start to security alert; mitigation response tim
 runs from detection to effective blocking-rule installation. Five runs, four metrics
 per run and four means are required; standard deviation is optional.
 
-**B:** UTC ISO 8601 wall time for records, monotonic seconds for elapsed durations;
-all controller/orchestrator timestamps must share the same VM clock domain.
-Use a traffic-child start acknowledgment for actual abnormal onset. A request to
-start traffic is not equivalent. Barrier completion is an installation
-acknowledgment; correlate flow-table and blocked-probe evidence and report timing
-bounds if effective block cannot be observed exactly. Never report send-time as
-effective installation. A common bounded observation procedure is required for
-all runs; see unresolved issues below.
+**B - Phase 5 request fixes the measurement choices.** Capture integer
+`time.monotonic_ns()` immediately before the runner calls the traffic launcher;
+controller ALERT and associated Barrier callbacks also capture integer ns. All
+processes must share the same Ubuntu OS/boot/time namespace. Wall-clock UTC is
+timezone-aware display only. Subtract integers before dividing by1,000,000 to
+produce ms. The runner marker includes launch overhead and is not first-SYN
+observation; it replaces the earlier child-onset proposal by explicit request.
+Barrier Reply replaces the earlier proposed packet-observation endpoint for the
+required metric. Functional probes remain separate evidence, never substituted
+for a missing Barrier or presented as exact hardware installation time.
+
+RTT is the arithmetic mean of successful exact h1->h7 ping samples before abnormal
+traffic, with failed/unmeasured replies retained. At least two exact samples are
+required. Active snapshots reuse monitoring's table-miss classification and require
+complete s1-s3 samples; switch-local entries count once per switch, including
+policy/DROP and installed zero-packet entries. The per-run scalar is the **peak**
+network total; supplementary mean and full time series are retained. Gaps stay
+missing. Detection=(ALERT-launch)/1e6; response=(Barrier-ALERT)/1e6. Five independent
+complete runs are necessary for the four arithmetic means and sample stdev(n-1).
+Failure or missing metrics keeps the evaluation incomplete and summary values empty.
+
+### Phase 5 process and evidence lifecycle
+
+`experiment.py` owns `SystemResources`, one controller process/log, one existing
+topology network, one existing h7 server handle and all async traffic jobs per run.
+`runtime.py` is a necessary shared standard-library coordination helper, avoiding
+duplicate serialization/listener logic across controller and runner. It introduces
+no external service, networking thread, package or second monitoring scheduler.
+`ExperimentConfig` supplies validated per-evaluation settings; manual controller
+defaults and Task 1-4 public synchronous APIs remain available.
+
+1. Create a new evaluation UUID and fresh `functional`/`run_01`..`run_05`
+   directories under Codes/results/runtime. Each run gets a new UUID/manifest;
+   never reuse a directory or silently merge old evidence.
+2. Start the owned installed ryu-manager with explicit configured host/port,
+   environment run identity and captured stdout/stderr. Monitor process health,
+   timeout and atomic controller_status.json. Actual `/proc/net/tcp` LISTEN state
+   must belong to that PID's socket inode; PID existence/log text is insufficient.
+3. Reuse topology.build_network/start_network; verify nodes/IP/MAC/DPIDs. Require
+   expected connected s1-s3, active polling and a fresh complete monitoring interval.
+   Then reuse start_server(h7), which waits for its actual readiness confirmation.
+4. Existing controller cooperative polling writes run-scoped flow/port/interval
+   CSVs and controller_events.jsonl. Runner writes experiment_events.jsonl and
+   worker/probe results separately. Atomic status and STOP_MONITORING control/ACK
+   files join only the same run/PID/command; complete corrupt/mixed-run records
+   fail, while an unfinished JSONL tail waits for completion.
+5. Once-only functional workflow: policy ICMP cases, actual learned MAC ports,
+   normal TCP response, CSV/snapshots, low-rate no-alert including window/grace
+   settlement, high-rate rate/threshold/ALERT/Barrier, scoped DROP CSV, blocked h8,
+   legitimate h1 while DROP remains, actual FlowRemoved, then h8 TCP restoration.
+   Stop high-rate traffic first. No integrated pingall because h6->h7 must fail.
+6. Performance runs measure normal RTT before abnormal traffic and wait for a
+   post-Barrier complete snapshot. Each run tears down before the next creates a
+   new Ryu/Mininet/server, thereby resetting MAC/IDS/tracker/counters/events.
+7. Always attempt traffic -> server -> monitoring ACK -> Mininet -> Ryu -> logs.
+   Preserve original failures and separate cleanup errors. SIGINT permits Ryu
+   manager close; only timeout permits terminate/kill. Never use global pkill/mn-c.
+8. Preserve each attempted/failed/not-run row and raw evidence. Append Task 5 CSVs
+   by evaluation_id. Exactly five independent complete rows enable official means;
+   configurable other run counts remain trials. Native experiments are pending.
 
 No interval, IDS threshold, TCP port, payload size, traffic rate/duration, mitigation
 duration, numeric priorities, or statistical aggregation constant is prescribed
@@ -375,10 +429,10 @@ and threshold in the final report. No live defaults are implemented in Phase 0.
 | C-08 priorities / stale allowed rules | high-priority DROP p.4; numeric values absent | Priority hierarchy plus explicit source/dest match; test pre-existing forwarding rules |
 | C-09 idle_timeout vs hard_timeout | all dynamic idle5 p.3; finite mitigation p.4 | Phase 4 explicitly recovers on earliest actual idle/hard FlowRemoved, without reinstall; records observed removal/duration; native expiry pending |
 | C-10 event coordination | Engineering risk for Packet_In plus stats | Phase 3 implements one hub scheduler, request correlation/deadlines and single CSV writer; no duplicate event owner; native timing pending |
-| C-11 active-flow metric sampling | p.5 excludes table-miss but gives no sampling instant or aggregate | Propose peak network-wide non-table-miss entry count over complete intervals per run; label peak and include policy/DROP entries; seek agreement before experiments |
+| C-11 active-flow metric sampling | p.5 excludes table-miss but gives no sampling instant or aggregate | Phase 5 request selects peak complete network sum, supplementary mean and full series; native sampling validation pending |
 | C-12 traffic-volume graph | p.4 does not specify byte/packet, delta/cumulative, or network scope | Phase 3 uses reset-aware host-ingress RX deltas, separate switch Mbps series and explicit gaps; preserves raw flow/port counters |
 | C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Phase 3 traffic defaults retained; Phase 4 W5/threshold5/low1/high10/hard15 are uncalibrated; actual wire pps remains F-07 Ubuntu work |
-| C-14 mitigation timing accuracy | p.5 effective installation; no clock/probe method | Controller owns correlated Barrier marker; future experiment owns actual probes/onset; preserve separate measurements and calibrate in Ubuntu |
+| C-14 mitigation timing accuracy | p.5 effective installation; no clock/probe method | Phase 5 request selects runner-launch ns and correlated Barrier Reply ns; separate actual functional probes; validate clock/dispatch/Barrier behavior in Ubuntu |
 | C-15 permitted VM packages / launch mode | p.8 supplied VM, no versions/API/plotting choice supplied | Inventory course VM later; no installs or environment changes now; check package vs ryu-manager import paths |
 | C-16 /16 group labels | Fig.1 groups share 10.0.0.0/16; Table 1 all /16 | Preserve addresses and topology; do not infer routed or VLAN segmentation |
 

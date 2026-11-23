@@ -1,19 +1,20 @@
-# Proposed interfaces and data contracts
+# Interfaces and data contracts
 
 **Phase 1-4 contracts:** network/topology, policy/controller, traffic/server/monitoring
 and Task 4 tracker/IDS/mitigation below are implemented under phase-specific approvals.
-Only Task 5 integration/performance interfaces remain proposals. Formats are **B - engineering
+Phase 5 integration/performance interfaces are implemented and locally tested.
+Real Ubuntu validation remains pending. Formats are **B - engineering
 decisions**, except explicitly identified coursework fields/semantics. Authoritative source:
 [Coursework_II.pdf](reference/Coursework_II.pdf), especially pp.1-5.
 
 ## Shared conventions and ownership
 
 - Python 3, standard-library types for pure data. IPv4 is a canonical dotted-decimal string without prefix in packet keys; host configuration retains the exact /16 prefix. MAC strings use lower-case colon notation. TCP protocol is integer 6, not a variable spelling of "TCP".
-- Wall timestamps: UTC ISO 8601 with fractional seconds and `Z`; elapsed timestamps: monotonic float seconds from the same Ubuntu VM clock. UTC fields support audit/graphs; monotonic differences support rate/latency calculations. Do not mix wall-clock and monotonic values.
+- Wall timestamps: UTC ISO 8601 with fractional seconds and `Z`; existing tracker/monitoring seconds remain unchanged. Task 5 uses integer monotonic_ns from the same Ubuntu OS/boot/time namespace and subtracts before converting to ms. UTC is display only; never mix clock domains.
 - Each run gets an explicit unique run_id string; each sample gets a run-local interval_id integer. UUID strings are a proposed standard-library choice for run/event IDs, not a PDF requirement. No identifier embeds a measured result.
 - CSV uses UTF-8, one header, comma delimiter, decimal point, and empty optional cells. Required booleans use true/false; counts are nonnegative integers; missing data is empty with an explicit sample/run status, never fabricated zero.
 - Configuration and normalized records are plain immutable-in-use values. The controller owns mutable datapaths, MAC tables, tracker and monitoring collection. The experiment process owns Mininet, child-process handles and per-run directories. No Python object is shared implicitly across processes.
-- Phase 3 appends run-identified CSVs directly under Codes/results by default; future Task 5 may select a run subdirectory. The offline CLI refuses paths outside Codes/results. Test APIs accept explicit temporary directories. Phase 3 CSV names below are now implemented; Phase 4 implements append-only security_events.csv for real alerts/lifecycle events (p.5).
+- Phase 3 manual mode appends run-identified CSVs directly under Codes/results by default. Phase 5 selects Codes/results/runtime/<evaluation_id>/<run_name>, including all existing controller CSVs. CLI/runtime environment paths stay under Codes/results; test APIs accept explicit temporary directories. No synthetic results are retained in coursework outputs.
 - Public imports should work from repository root as Codes modules; proposed launcher passes repository root in the child process import path without system-wide Python changes. Confirm actual `ryu-manager` and host-child launch behavior in the VM before accepting this design.
 
 ## config.py
@@ -99,6 +100,19 @@ and mitigation priority above forwarding. Changing the course endpoint or addres
 is not an environment workaround. Keep packet_rate_pps and attempt_rate_per_s
 distinct; they cannot be substituted silently (C-13).
 
+### ExperimentConfig - Phase 5 validated settings
+
+EXPERIMENT_SETTINGS is frozen: runs5, startup_timeout_s30, event_poll_s0.1,
+ids_interval_s5, poll_interval_s2, high_duration_s20, low_duration_s10,
+normal_duration_s2, probe_duration_s2, rtt_duration_s5, rtt_samples5,
+icmp_rate_pps10, normal_rate_pps10, low_rate_per_s1, high_rate_per_s10,
+port5001, payload_size128. These engineering defaults are not PDF-prescribed
+(except the default five runs) and need course-VM calibration. Low rate must be
+<=IDS threshold and high rate >threshold; durations/rates finite positive, runs>=1,
+RTT samples>=2 with enough planned probes, payload/port valid. The controller
+uses poll_interval_s with reply deadline=min(original1s,poll/2), and tracker
+confirmation grace=poll+reply; monitoring-interval CLI means the IDS fixed window.
+
 ## topology.py
 
 **Audit F-02 resolved before code implementation.** TopologyDependencies is a
@@ -140,8 +154,8 @@ does not retry an already attempted stop. A CLI exception also keeps precedence
 over a secondary cleanup error. Native constructor failure before it returns an
 object cannot be cleaned by this caller because no handle was acquired.
 
-Future experiment.start_system must call build_network then start_network, and
-use stop_network at shutdown; it separately owns readiness/connected-switch tests.
+Implemented experiment.start_system calls build_network then start_network, and
+uses stop_network at shutdown; it separately owns readiness/connected-switch tests.
 Task 1 baseline runtime evidence may use the permitted lab Ryu learning switch.
 
 ## policy.py
@@ -214,15 +228,17 @@ their window is sealed. A new independent run constructs a fresh tracker/epoch.
 
 ## traffic_generator.py and tcp_server.py
 
-Implemented APIs are synchronous and bounded; they supersede Phase 0's proposed
-run_context/job-handle signatures. No Task 5 orchestration is implemented.
+Existing synchronous APIs remain bounded. Phase 5 adds the shared async lifecycle
+below so the runner can stop abnormal traffic while waiting for controller events.
 
 | Actual interface | Inputs / result / failure |
 |---|---|
 | run_icmp(source_host, destination, packet_rate_pps=10, duration_s=10, count=None) -> TrafficResult | Source Mininet Host; configured destination name; actual ping counters/raw output; optional count caps ceil(rate*duration) |
 | run_tcp(source_host, destination="h7", packet_rate_pps=10, duration_s=10, port=5001, payload_size=128) -> TrafficResult | One persistent connection; paced acknowledged application messages; no automatic reconnect |
-| run_high_rate_tcp(source_host, destination="h7", connection_rate_per_s=50, duration_s=10, port=5001, payload_size=128) -> TrafficResult | h8 only; one new source port/connection per attempt, one message then close; failures recorded and pacing continues |
-| validate_parameters(mode, source, destination, rate, duration, port, payload_size, count=None) -> None | Pure; ValueError before launch for invalid/nonfinite/nonpositive values, names/scope, ports/payload or source-port budget |
+| run_high_rate_tcp(source_host, destination="h7", connection_rate_per_s=50, duration_s=10, port=5001, payload_size=128, source_port_start=None) -> TrafficResult | h8 only; one new source port/connection per attempt, one message then close; failures recorded and pacing continues |
+| validate_parameters(mode, source, destination, rate, duration, port, payload_size, count=None, source_port_start=None) -> None | Pure; ValueError before launch for invalid/nonfinite/nonpositive values, names/scope, ports/payload or source-port budget |
+| start_traffic(source_host, mode, destination, rate, duration, port=5001, payload_size=128, count=None, source_port_start=None) -> TrafficJob | Existing Host.popen worker/argv, no duplicated socket logic; returns owned process handle, dispatch ns and reserved source-port end |
+| TrafficJob.wait(timeout=None) / stop() -> TrafficResult | wait parses actual worker JSON; stop terminates, drains pipes with communicate, escalates if needed, caches result/error and closes handles; no invented successful result |
 | start_server(h7_host, port=5001) -> Popen | Host.popen in h7; bounded wait for actual post-listen READY line; launch/readiness errors clean up owned child and propagate |
 | stop_server(server_handle) -> None | terminate/wait, then kill/wait only if necessary; close stdout; no process-name/global kills |
 | TCPService(bind_ip, port, server_factory=...) | Constructor does not bind; start() returns self after listen/thread start, stop() closes accept/client resources and joins threads; socket errors visible/logged |
@@ -395,39 +411,108 @@ flushes them to security_events.csv, and stop flushes pending rows after stoppin
 the coroutine. No real alert means no file. No separate security scheduler, second
 stats counter, monitoring schema change or Task 5 implementation is introduced.
 
-## experiment.py
+## experiment.py - implemented Phase 5
 
-| Proposed component | Responsibility |
+| Actual interface | Responsibility / result |
 |---|---|
-| start_system(run_context, config) | Create output dir, start controller, wait for ready, build/start network, wait for all three datapaths, start h7 server |
-| verify_functionality(system) | Once demonstrate all six p.5 integration conditions and collect genuine evidence; Task 1 unrestricted baseline is separate |
-| evaluate_run(system, run_context) | Authorized normal RTT, defined active-entry metric, abnormal start/alert/effective-block timing, legitimate continuity and recovery |
-| collect_results(run_records) | Validate five independent complete records; calculate four arithmetic means; retain failed/incomplete records visibly |
-| cleanup(system) | Stop owned traffic/server/network/controller, flush and wait for writers, record cleanup status even after failure |
-| main() | Planned CLI orchestration, no automatic submission or Git action |
+| create_run(parent, name, settings, evaluation_id) -> SystemResources | New directory/UUID/manifest; reject reuse |
+| start_system(system) -> SystemResources | Owned Ryu/listener/status, existing Mininet lifecycle, full DPID/monitor readiness, h7 server |
+| verify_functionality(system) -> dict | Once-only topology/MAC/policy/ICMP/TCP/CSV/low/high/DROP/block/legitimate/recovery workflow; no integrated pingall |
+| evaluate_run(system, result) -> None | Normal h1 RTT then high-rate ALERT/Barrier and post-Barrier complete snapshot; update RunResult |
+| cleanup(system) -> list | Idempotent best-effort owned traffic/server/monitoring/Mininet/Ryu/log cleanup; separate errors |
+| parse_rtt(output) -> RTTMeasurement | Exact per-packet Linux ping time= samples, deduplicate sequence, preserve losses/unmeasured replies; no summary-average fallback |
+| active_flow_metrics(events) -> dict | Full series, peak, mean, sample_count from complete network snapshots; reject inconsistent/duplicate intervals |
+| timing_metrics(traffic_start_ns, alert, barrier) -> dict | Same-run/event/cookie ns differences -> ms; missing/wrong/negative timing fails |
+| performance_summary(records, evaluation_id) -> list | Four metric means and sample stdev only if exactly five independent complete records |
+| collect_results(records, directory, evaluation_id) -> list | Append all attempts and summary CSVs; failed/missing values stay empty |
+| run_evaluation(mode, settings, results_directory) -> dict | functional once; performance fresh per run; all functional once plus five fresh runs |
+| main(argv=None) -> None | Validated CLI, Linux/root/output guard, progress/failure report, no import side effects |
 
-Task 5 remains proposed. Controller communication uses the actual Phase 4
-security_events.csv records plus Task 3 monitoring files, not an implicitly shared
-Python object. Controller exclusively owns alert/request/Barrier/removal rows;
-experiment will own actual traffic onset and separate probe-observation records.
-Run/event/cookie IDs join these records using same-VM monotonic timestamps.
+SystemResources owns context, controller, network, server, controller_log, jobs,
+cleanup_errors, cleaned and next_source_port. RunResult has the fields in schema6.
+RTTMeasurement retains samples_ms, transmitted, received, failed_probes,
+unmeasured_replies and mean_ms (None for zero exact samples). At least two exact
+RTT replies and no unmeasured replies are required for a complete performance run.
 
-A traffic-start acknowledgment must originate in the child when attempts actually
-begin. Experiment-owned probes must retain successful pre-block controls, failed
-h8 probes, simultaneous legitimate-host controls and recovery, with observation
-bounds/estimator documented before metrics. Do not send invented mitigation_observed
-rows back into controller CSV or equate a controller Barrier marker with an observed
-failed packet. This resolves the earlier undefined producer handoff as an ownership
-contract; no Task 5 orchestration or probe producer is implemented in Phase 4.
+The runner emits TRAFFIC_START with integer monotonic_ns captured immediately
+before start_traffic. It retains the adapter's dispatch ns separately. This explicit
+Phase 5 requirement supersedes the earlier child-start proposal: the measured
+interval includes launch overhead and is not a first-SYN observation. Controller
+ALERT/Barrier capture literal monotonic_ns and retain detection_monotonic_ns /
+barrier_reply_monotonic_ns. Required response time uses Barrier Reply, never send
+time or a substituted probe. Functional block/recovery probes are separate actual
+observations, linked to the alert. No runner writes controller security CSV.
 
-Reset all mutable state between runs. Run IDs and directories cannot be reused
-to overwrite previous evidence. No synthetic fallback measurements or silent
-dropping of failed runs. A phase cannot claim quantitative completion on Windows.
+The functional sequence requires four policy ICMP cases, actual MAC ports, normal
+TCP response, flow/port CSV plus a complete positive active snapshot, low-rate
+no-alert after window/grace settlement, high-rate rate>threshold/ALERT/Barrier,
+matching ingress cookie/priority/IPv4-TCP DROP in Flow Statistics, failed h8 TCP,
+successful h1 during mitigation, actual REMOVED (not ABSENT) and h8 recovery.
+High-rate traffic stops as soon as its Barrier is recorded. Distinct source-port
+ranges are reserved across low/high/probe jobs to avoid tuple reuse in one run.
+
+Every run recreates Ryu, Mininet and h7 server; their tracker/IDS/MAC/monitor state
+cannot accumulate across runs. Functional failure in all mode leaves five NOT_RUN
+rows; a failed performance run remains visible and the next gets fresh resources.
+Interrupts retain the failed row and mark remaining runs NOT_RUN. Missing metrics
+or cleanup errors invalidate official five-run means. A custom non-five run count
+is allowed for trials but does not satisfy the coursework five-run evaluation.
+
+## runtime.py - implemented shared coordination
+
+RuntimeContext(run_id, directory, settings, producer, evaluation_id) has no
+construction/import I/O. create_run writes the manifest in a fresh directory;
+from_environment reads NETGUARDIAN_RUN_ID and NETGUARDIAN_RUN_DIR for the Ryu
+child, validates manifest/run/output scope and reconstructs ExperimentConfig.
+Absent both environment keys preserves manual controller defaults. No credentials
+or complete environment dumps are stored.
+
+All runtime JSON has schema_version=1 and run_id. Files under
+Codes/results/runtime/<evaluation_id>/<functional or run_01..run_05>:
+
+| File | Writer and implemented content |
+|---|---|
+| run_manifest.json | Runner: evaluation_id, actual settings, UTC timestamp |
+| controller_status.json | Controller atomic replace: pid, started, listening, controller_state, connected_dpids, mac_to_port, monitoring_active/status, last_complete_interval/ns, control_ack, polling/reply/IDS intervals, UTC and ns |
+| controller_events.jsonl | Controller-only events: start/stop, switch connect/disconnect, MONITORING_SNAPSHOT, IDS_WINDOW, actual security ALERT/request/Barrier/removal/error |
+| experiment_events.jsonl | Runner-only SYSTEM_READY, TRAFFIC_START, POLICY_PROBE, ALERT_ASSOCIATED and BLOCK_PROBE |
+| control.json | Runner atomic STOP_MONITORING: command_id and ns; existing polling task stops/flushes and ACKs same command |
+| controller.log | Owned Ryu stdout/stderr |
+| *_traffic.json | Actual worker counters, errors, records, raw ping stdout and timestamps |
+| rtt_samples.csv | run_id,sample_index,rtt_ms for exact successful samples |
+| active_flow_series.json | run_id, peak, mean, sample_count and complete/incomplete per-interval series |
+| functional_result.json / run_result.json | Actual workflow outcome / per-attempt status, metrics, original and cleanup errors |
+
+evaluation_result.json is written in
+the evaluation UUID directory. It references every run, functional status and summary.
+
+JSONL envelope fields: schema_version, run_id, producer, sequence, type, event_id
+(nullable for non-security events), timestamp (UTC ISO8601 Z), monotonic_ns (int)
+and data (dict). Security data retains original SECURITY_COLUMNS plus detection
+and Barrier ns; event_id/cookie join lifecycles. MONITORING_SNAPSHOT data has
+interval_id, complete, switch_counts (hex DPID -> count), active_openflow_flows
+(None for incomplete). IDS_WINDOW retains actual sealed-window rate/threshold.
+Only newline-complete JSONL is consumed; complete corruption/foreign run/writer or
+future clock records fails. Each producer owns its journal, with no concurrent
+cross-process writer. No transaction/durability guarantee is claimed across files.
+
+Readiness checks owned process health and fresh matching run/PID status. Listening
+must be actual Linux IPv4 LISTEN at the configured endpoint, with socket inode
+owned by that PID (/proc/net/tcp plus /proc/<pid>/fd); no active probe connection or
+log substring is used. Full expected DPID roster, RUNNING polling and fresh
+completed interval are required before measured traffic. Freshness allowance is
+max(1s,2*poll_interval + configured reply timeout +0.5s); startup is bounded.
+
+Cleanup attempts every owned step in order: traffic (save available actual JSON),
+server, monitoring STOP/ACK, Mininet, Ryu, log. Already confirmed stopped polling
+needs no new ACK. Original exceptions survive partial startup cleanup errors.
+SIGINT is followed by terminate/kill only after bounded waits. Native Linux socket,
+Ryu event-loop/shutdown and clock-domain behavior still require Ubuntu validation.
 
 ## Data schemas
 
 Schemas 1 and 5 are implemented in Phase 4; schemas 2-4 in Phase 3; schema 6
-remains a Task 5 proposal.
+is implemented in Phase 5. All native validation is pending.
 `R` means required for a valid applicable row;
 `O` means optional/conditionally available. Missing required measurement makes a
 row incomplete and prevents it contributing to an asserted valid five-run mean.
@@ -532,46 +617,45 @@ removal_reason and rule_duration_s; barrier marker is empty until the correlated
 reply. Header/tail mismatch fails instead of corrupting old evidence. One controller
 writer owns this file; no cross-process append or transaction guarantee is claimed.
 
-For future Task 5, controller owns these alert/request/Barrier/removal records.
-Experiment will own traffic-start acknowledgments and separate probe observations,
-correlated by run_id/event_id/cookie and same-VM monotonic times. It must not write
-controller CSV. Barrier-confirmed minus detected time supplies the Phase 4 ordered
-installation latency marker; actual blocking/recovery requires flow-table and
-legitimate/h8 probe evidence. Probe producer/storage/timing bounds belong to Task 5
-and remain unimplemented; no actual-block timestamp or performance value is invented.
-This freezes event attribution/ownership for audit F-05 without implementing Task 5.
+Phase 5 retains this header unchanged. Controller owns these rows; experiment
+owns launch/probe events separately. The parallel controller JSONL adds literal
+integer ns without rounding the older float-second CSV. F-05 producers are now
+implemented; actual installation/block/removal observations remain Ubuntu-pending.
 
-### 6. Performance run records
+### 6. Performance run records - implemented Phase 5
 
-| Field | Type | Unit/format / meaning | Required |
-|---|---|---|---|
-| run_id | str | Unique independently reset run | R |
-| run_index | int | 1 through 5 for the five valid required runs | R |
-| started_at, ended_at | str | UTC timestamps | R |
-| status | str | COMPLETE, FAILED or INCOMPLETE | R |
-| latency_client | str | Authorized h1-h5 host name selected for RTT | R |
-| average_rtt_ms | float | Mean of real successful normal-operation RTT samples, milliseconds | O, required if COMPLETE |
-| rtt_sample_count | int | Successful samples used in mean | O, required if COMPLETE |
-| active_openflow_flows | int | Proposed peak of network-wide non-table-miss counts over complete intervals | O, required if COMPLETE |
-| active_flow_sampling | str | Explicit sampling scope/definition, pending C-11 approval | R |
-| intrusion_detection_time_s | float | alert_mono_s - actual_abnormal_start_mono_s | O, required if COMPLETE |
-| mitigation_response_time_s | float | chosen effective-block observation time - alert_mono_s | O, required if COMPLETE |
-| abnormal_start_mono_s, alert_mono_s | float | Same VM monotonic seconds | O, required if COMPLETE |
-| mitigation_ack_mono_s, block_observed_mono_s | float | Installation acknowledgment and actual observed block times | O, required if COMPLETE |
-| timing_method, evidence_directory | str | Estimator/bounds description and relative raw evidence path | R |
-| failure_reason | str | Error or missing metric description | O, required if not COMPLETE |
+Default paths are Codes/results/task5/performance_runs.csv and
+Codes/results/task5/performance_summary.csv. UTF-8 append with one validated header
+and complete tail; evaluation_id partitions evaluation histories. Run CSV exact header:
 
-Four metric definitions are explicit in p.5 Table 3; milliseconds vs seconds,
-peak aggregation and filenames are proposed. Capture observation bounds in raw
-lifecycle records; do not pretend a blocked-probe time is an exact instantaneous
-hardware timestamp. Confirm the consistent metric method before measurement.
+~~~text
+evaluation_id,run_id,run_index,status,average_rtt_ms,active_openflow_flows,intrusion_detection_time_ms,mitigation_response_time_ms,mean_active_openflow_flows,rtt_sample_count,rtt_failed_probes,active_snapshot_count,run_directory,error,cleanup_errors
+~~~
 
-Proposed performance_runs.csv holds the five per-run metric rows plus any visible
-failed attempts. Proposed performance_summary.csv holds metric_name, unit,
-valid_run_count, mean and sampling/timing definition. Calculate each mean over
-exactly five independently valid required runs; if any is incomplete, label the
-evaluation incomplete instead of substituting zeros. Optional standard deviation
-is not required by the PDF. No such files or measurements exist in Phase 0.
+RTT/detection/response units are ms; active fields count switch-local entries.
+RTT uses successful exact normal h1->h7 replies and retains failed probes; raw
+worker JSON also retains unmeasured replies. Active scalar is peak complete
+network sum; mean is supplementary, sample_count records complete intervals.
+The full series preserves gaps. Installed policy/DROP/zero-packet entries count,
+table-miss is excluded by existing monitoring. Detection=(ALERT_ns-launch_ns)/1e6;
+response=(same-event Barrier_ns-detection_ns)/1e6. Subtract integers before division.
+Run JSON omits evaluation_id (in its manifest) but otherwise uses RunResult fields.
+Status is COMPLETE, FAILED, INCOMPLETE or NOT_RUN; missing metrics serialize as
+empty CSV cells/JSON null; cleanup_errors is JSON list, error is original failure.
+
+Summary CSV exact header:
+
+~~~text
+evaluation_id,metric,unit,mean,sample_standard_deviation,measurement_definition,required_runs,recorded_runs,complete_runs,valid_five_run_evaluation
+~~~
+
+There are four rows per evaluation, one per required metric. required_runs=5;
+only exactly five distinct run IDs/directories, indices1..5, COMPLETE status,
+no cleanup errors and all four finite nonnegative metrics permit true validity.
+Means use the five actual records; sample stdev uses denominator n-1. Otherwise
+all means/stdev remain blank and validity=false; failed attempts never disappear
+or become zero. Other configured run counts do not produce coursework means.
+No actual performance CSVs/results have been generated on Windows.
 
 ## Cross-module consistency checklist
 

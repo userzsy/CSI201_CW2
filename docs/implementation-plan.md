@@ -1,10 +1,10 @@
 # Implementation plan and requirements traceability
 
-Current authorized scope is **Phase 4 only**. Phases 1-4 network construction,
-policy/controller, traffic/server/monitoring and IDS/mitigation are implemented and
-locally tested, with real Ubuntu validation pending. Task 5 remains unimplemented. This document does not authorize
-later phases. Review the completed phase, its evidence and
-remaining limitations, then obtain explicit user approval before each new phase.
+Current authorized scope is **Phase 5 only**. Phases 1-5 network construction,
+policy/controller, traffic/server/monitoring, IDS/mitigation and integration/
+performance calculation are implemented and locally tested. Real Ubuntu functional
+and five-run evaluation remain pending. This request authorizes the Phase 5 commit
+and push; Phase 6 still requires separate approval.
 
 ## Source, requirement classes, and evidence
 
@@ -120,15 +120,19 @@ old controller test helper; all other existing assertions/source behavior retain
 
 ## Phase 5 - Task 5 integration and five-run evaluation
 
-- **Objectives:** integrate Tasks 1-4 in experiment.py, demonstrate required functionality once, then five independent runs and four metric means.
-- **Files:** Codes/experiment.py plus minimal integration updates to existing modules/config; tests, docs/log; genuine per-run results directories in later approved runtime work.
-- **Scope:** controller/network/server readiness, functional sequence, traffic onset handshake, same-clock timestamps, real blocking observation, separate run state/evidence, metric collection, means, deterministic cleanup. Use lowercase canonical filename; do not create Experiment.py duplicate.
-- **Dependencies:** explicit approval; functioning earlier phases; approved C-11/C-14 measurement definitions; actual authorized course VM is necessary for quantitative completion. Windows-only readiness is not task completion.
-- **Acceptance:** all six integration checks pass once in the real environment; five independent valid runs each contain average RTT, active non-table-miss entries, detection time, mitigation response time; table plus four means and variation discussion; raw timestamps/evidence retained.
-- **Deliverables:** orchestrator and unit tests; only after real execution, five-run table/means and report-ready analysis. Standard deviation optional, not a new mandatory metric.
-- **Local tests:** pure aggregation including missing/failed runs, interval/sample selection and timing invariants; orchestration with fakes checks readiness/cleanup/run isolation but is explicitly not runtime evidence.
-- **Pending Ubuntu:** complete functional integration, five independently reset executions, timing-method calibration, raw counters/RTTs and effective block/recovery observations. Keep normal RTT separate from abnormal stage.
-- **Exclusions:** fabricated metrics, fabricated missing runs, platform installation, report/video production unless separately requested; neither commit nor push is implied.
+- **Status:** implemented and locally tested; genuine Ubuntu integration/performance evidence pending.
+- **Objectives:** experiment.py integrates existing Tasks1-4; demonstrate functionality once, then five independent quantitative runs by default.
+- **Files:** canonical Codes/experiment.py; shared runtime.py coordination helper; necessary config/controller/traffic/monitoring adapters; two new unittest modules; relevant docs/log/AGENTS only.
+- **Startup:** installed owned Ryu process with log/health/timeout, actual PID-owned LISTEN and machine status, existing topology build/start/inventory, full connected s1-s3 and fresh complete monitoring interval, then existing h7 server readiness.
+- **Functional scope:** policy-aware ICMP allow h1/h3, deny h6-h7, allow h6-h1, MAC learning, TCP response, flow/port CSV, settled low-rate no-alert, distinct high-rate/rate>threshold/ALERT/Barrier/scoped DROP CSV, h8 block, h1 continuity, stop abnormal traffic, actual removal then h8 recovery. No integrated pingall.
+- **Independent runs:** new UUID/directory and full controller/network/server/IDS/monitor/tracker restart for run_01..run_05. all mode uses a separate functional run exactly once.
+- **Measurements:** normal h1 RTT before abnormal traffic; peak complete s1+s2+s3 non-table-miss entry sum, supplementary mean/full series; (ALERT_ns-runner_launch_ns)/1e6 and (Barrier_ns-ALERT_ns)/1e6 in ms. Phase 5 explicit request fixes C-11/C-14 and supersedes child-onset/packet-observation proposals.
+- **Result handling:** retain failed/missing/NOT_RUN records and raw events/samples; no zeros substituted. Four means/sample stdev(n-1) only for exactly five complete independent runs. Other configured counts remain trials.
+- **Lifecycle:** traffic -> server -> monitoring ACK -> Mininet -> owned Ryu -> logs, including partial failures. Original error remains separate from cleanup errors; SIGINT then escalation only on timeout.
+- **Local tests:** 266 total passing tests include pure metrics, actual orchestration with mocked resource boundaries, listener/status freshness, server/network/startup failure, cleanup, isolated runs and controller event hooks. Temporary fixtures only.
+- **Pending Ubuntu:** supplied VM capability/version inventory, actual import/launch and PID-listener behavior, end-to-end functional demonstration, achieved rates/clock/calibration, real five runs, raw observations and report discussion.
+- **Exclusions:** installations, real experiments on Windows, fabricated evidence, report/video/ZIP production, automatic Phase 6. Keep experiment.py only; preserve p.5/p.6 spelling conflict for packaging.
+- **Git:** requested exact Phase 5 commit and non-force push to origin/main; verify synchronization/clean tree afterward.
 
 ## Phase 6 - Complete local review and validation
 
@@ -159,6 +163,9 @@ remain pending. No Task 3 runtime requirement is marked VERIFIED.
 Phase 4 changes only T4 rows from the Phase 3 matrix; implementations and local
 unit results do not mark real IDS operation VERIFIED. T4-13/14/16 actual evidence
 and report discussion remain pending; T4-15 CSV code is locally tested only.
+Phase 5 changes only T5 rows from the Phase 4 matrix: T5-01..14 are implemented
+and locally tested with Ubuntu validation pending; T5-15 measured discussion still
+requires actual results. No real demonstration or five-run evaluation is VERIFIED.
 Future status vocabulary: NOT STARTED, PLANNED, IMPLEMENTED, LOCALLY TESTED,
 UBUNTU VALIDATION PENDING, VERIFIED. Local tests and Ubuntu evidence remain
 separate even if both are present.
@@ -243,21 +250,21 @@ always means a future real test, not a completed action.
 
 | ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
 |---|---|---|---|---|---|---|
-| T5-01 | Integrate Tasks 1-4 using experiment.py | p.5 Task 5 opening | experiment.py / orchestration | Actual integrated startup and shutdown | PLANNED | NOT STARTED |
-| T5-02 | Topology deployed and required hosts reachable | p.5 functional item 1 | experiment.py; topology.py / verify_functionality | Live policy-aware reachability | PLANNED | NOT STARTED |
-| T5-03 | MAC learning and OpenFlow rule installation work | p.5 functional item 2 | experiment.py; controller.py | Live logs and flow dump | PLANNED | NOT STARTED |
-| T5-04 | Task 2 Layer-3 policies enforced | p.5 functional item 3 | experiment.py; policy.py | Actual allow/deny/nonprotected checks | PLANNED | NOT STARTED |
-| T5-05 | Monitoring and statistics work | p.5 functional item 4 | experiment.py; monitoring.py | Actual completed flow/port intervals and CSV | PLANNED | NOT STARTED |
-| T5-06 | Controlled abnormal TCP h8-h7 generated | p.5 functional item 5 | experiment.py; traffic_generator.py | Actual distinct attempts and start event | PLANNED | NOT STARTED |
-| T5-07 | Detect/mitigate, preserve legitimate access, restore h8 | p.5 functional item 6 | experiment.py; controller.py | Actual alert/block/continuity/recovery sequence | PLANNED | NOT STARTED |
-| T5-08 | Demonstrate full functionality once | p.5 functional paragraph / Deliverables | experiment.py / functional scenario | One genuine integrated demonstration | PLANNED | NOT STARTED |
-| T5-09 | Five independent quantitative experimental runs | p.5 evaluation paragraph | experiment.py / run lifecycle | Five reset states and distinct raw run records | PLANNED | NOT STARTED |
-| T5-10 | Average RTT: authorized client to h7 in normal operation | p.5 Table 3 | experiment.py / RTT measurement | Real RTT samples and per-run mean | PLANNED | NOT STARTED |
-| T5-11 | Active flows: number of active non-table-miss entries | p.5 Table 3 | monitoring.py; experiment.py / metric aggregation | Actual flow snapshots; explicit sampling definition | PLANNED | NOT STARTED |
-| T5-12 | Detection time: abnormal start to security alert | p.5 Table 3 | experiment.py; controller.py / timestamps | Same-clock actual start/alert trace | PLANNED | NOT STARTED |
-| T5-13 | Mitigation response: detection to effective blocking-rule installation | p.5 Table 3 | experiment.py; controller.py / block observation | Barrier, table and probe with bounds | PLANNED | NOT STARTED |
-| T5-14 | Table with four metrics for each of five runs; average of each metric | p.5 Deliverables | experiment.py / collect_results; future report | Validate five complete rows and four means | PLANNED | NOT STARTED |
-| T5-15 | Discuss measured performance and between-run variation | p.5 Deliverables | Report/Report_Coursework_II.pdf / Testing and Results | Discussion grounded in actual five runs; std dev optional | PLANNED | NOT STARTED |
+| T5-01 | Integrate Tasks 1-4 using experiment.py | p.5 Task 5 opening | experiment.py / orchestration | Owned lifecycle/status/CLI and existing module integration mocked; native startup pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-02 | Topology deployed and required hosts reachable | p.5 functional item 1 | experiment.py; topology.py / verify_functionality | Configured host/IP/MAC/DPID inventory and policy-aware probes mocked; native reachability pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-03 | MAC learning and OpenFlow rule installation work | p.5 functional item 2 | experiment.py; controller.py | Actual status MAC-port and scoped flow CSV checks locally tested; native OpenFlow evidence pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-04 | Task 2 Layer-3 policies enforced | p.5 functional item 3 | experiment.py; policy.py | h1/h3 allow, h6-h7 deny, h6-h1 allow workflow tested with mocks; native probes pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-05 | Monitoring and statistics work | p.5 functional item 4 | experiment.py; monitoring.py | Run-specific flow/port CSV and complete-roster snapshot gates tested; real collection pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-06 | Controlled abnormal TCP h8-h7 generated | p.5 functional item 5 | experiment.py; traffic_generator.py | Owned distinct-port high-rate launcher and runner ns marker tested; actual achieved rates pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-07 | Detect/mitigate, preserve legitimate access, restore h8 | p.5 functional item 6 | experiment.py; controller.py | Alert/Barrier/DROP, blocked h8, legitimate h1, removal and recovery sequence mocked; native proof pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-08 | Demonstrate full functionality once | p.5 functional paragraph / Deliverables | experiment.py / functional scenario | all runs functional exactly once in separate fresh state; actual demonstration pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-09 | Five independent quantitative experimental runs | p.5 evaluation paragraph | experiment.py / run lifecycle | Five fresh owner objects/UUIDs/directories and failure retention tested; five actual VM runs pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-10 | Average RTT: authorized client to h7 in normal operation | p.5 Table 3 | experiment.py / RTT measurement | Exact ping samples/mean/loss/parse failures tested in temp; no real RTT measurements | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-11 | Active flows: number of active non-table-miss entries | p.5 Table 3 | monitoring.py; experiment.py / metric aggregation | Peak/mean/full series of complete network sums; table-miss/gaps/zero-packet entries tested; native samples pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-12 | Detection time: abnormal start to security alert | p.5 Table 3 | experiment.py; controller.py / timestamps | Integer runner-launch to ALERT ns difference /1e6 tested; real same-clock events pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-13 | Mitigation response: detection to effective blocking-rule installation | p.5 Table 3 | experiment.py; controller.py / block observation | Associated Barrier Reply minus detection ns /1e6 tested; flow-table/probes separate; native timing pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-14 | Table with four metrics for each of five runs; average of each metric | p.5 Deliverables | experiment.py / collect_results; future report | Both CSV schemas and exactly-five completeness/means/sample stdev tested only with temp fixtures | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T5-15 | Discuss measured performance and between-run variation | p.5 Deliverables | Report/Report_Coursework_II.pdf / Testing and Results | Measured performance/variation discussion requires genuine five-run evidence; no report created | PLANNED | UBUNTU VALIDATION PENDING |
 
 ### Submission, environment, report, and integrity
 

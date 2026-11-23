@@ -6,9 +6,10 @@
 """
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import time
 import uuid
@@ -24,13 +25,15 @@ from ryu.ofproto import ofproto_v1_3
 if __package__:
     from . import config
     from .policy import PolicyAction, check_policy
-    from .monitoring import Monitor, record_csv
+    from .monitoring import Monitor, network_active_snapshot, record_csv
+    from .runtime import RuntimeContext, listener_is_ready, read_json
     from .flow_tracker import FlowTracker, FlowRecord, RateWindow, TCPFlowKey
 else:
     # ryu-manager 从 Codes 目录按文件加载时，仍使用同目录配置而不改系统路径。
     import config
     from policy import PolicyAction, check_policy
-    from monitoring import Monitor, record_csv
+    from monitoring import Monitor, network_active_snapshot, record_csv
+    from runtime import RuntimeContext, listener_is_ready, read_json
     from flow_tracker import FlowTracker, FlowRecord, RateWindow, TCPFlowKey
 
 
@@ -69,6 +72,8 @@ class MitigationRecord:
     flow_mod_xid: Optional[int] = None
     barrier_xid: Optional[int] = None
     error: str = ""
+    detected_monotonic_ns: Optional[int] = None
+    barrier_reply_monotonic_ns: Optional[int] = None
 
 
 def _timestamp() -> str:
@@ -94,16 +99,58 @@ class NetGuardianController(app_manager.RyuApp):
         super().__init__(*args, **kwargs)
         self.datapaths: Dict[int, Any] = {}
         self.mac_to_port: Dict[int, Dict[str, int]] = {}
-        self.monitoring = Monitor()
+        self.runtime = RuntimeContext.from_environment()
+        monitor_settings, ids_settings = config.MONITORING_SETTINGS, config.IDS_SETTINGS
+        if self.runtime is not None:
+            monitor_settings = replace(monitor_settings, poll_interval_s=self.runtime.settings.poll_interval_s,
+                                       reply_timeout_s=min(monitor_settings.reply_timeout_s, self.runtime.settings.poll_interval_s / 2))
+            ids_settings = replace(ids_settings, monitoring_interval_s=self.runtime.settings.ids_interval_s)
+        self.monitoring = Monitor(monitor_settings, self.runtime.run_id if self.runtime is not None else None)
         self._monitor_running = False
         self._monitor_thread = None
-        self.ids = FlowTracker(epoch_mono_s=time.monotonic())
+        self.ids = FlowTracker(ids_settings, epoch_mono_s=time.monotonic(),
+                               confirmation_grace_s=monitor_settings.poll_interval_s + monitor_settings.reply_timeout_s)
         self._cookie_session = (uuid.uuid4().int & config.COOKIE_SESSION_MASK) << config.COOKIE_SESSION_SHIFT
         self._cookie_serial = 0
         self._tracked_cookies: Dict[int, FlowRecord] = {}
         self._record_cookies: Dict[int, int] = {}
         self.mitigations: Dict[int, MitigationRecord] = {}
         self._security_rows: List[dict] = []
+        self._runtime_started = False
+        self._monitor_status = "NOT_STARTED"
+        self._last_complete_interval = None
+        self._last_complete_ns = None
+        self._control_id = None
+
+    def _results_directory(self) -> Path:
+        """集成模式输出归本 run，手动模式保留旧目录；此函数不创建文件。"""
+        return (self.runtime.directory if self.runtime is not None else
+                Path(__file__).resolve().parent / self.monitoring.settings.results_directory)
+
+    def _publish_runtime_status(self, controller_state: str = "RUNNING") -> None:
+        """原子发布真实进程 listener/DPID/MAC/监控状态；无 runtime 时完全无 I/O。"""
+        if self.runtime is None:
+            return
+        self.runtime.status(dict(controller_state=controller_state, started=self._runtime_started,
+                                 listening=listener_is_ready(os.getpid()), connected_dpids=[f"{dpid:016x}" for dpid in sorted(self.datapaths)],
+                                 mac_to_port={f"{dpid:016x}": dict(table) for dpid, table in self.mac_to_port.items()},
+                                 monitoring_status=self._monitor_status, monitoring_active=self._monitor_running,
+                                 last_complete_interval=self._last_complete_interval, last_complete_monotonic_ns=self._last_complete_ns,
+                                 control_ack=self._control_id, poll_interval_s=self.monitoring.settings.poll_interval_s,
+                                 reply_timeout_s=self.monitoring.settings.reply_timeout_s,
+                                 ids_interval_s=self.ids.settings.monitoring_interval_s))
+
+    def _stop_monitoring_requested(self) -> bool:
+        """同 run 原子控制文件只允许 STOP_MONITORING，在既有协程检查，不另建轮询器。"""
+        if self.runtime is None:
+            return False
+        command = read_json(self.runtime.directory / "control.json")
+        if command is None:
+            return False
+        if command.get("schema_version") != 1 or command.get("run_id") != self.runtime.run_id or command.get("command") != "STOP_MONITORING":
+            raise ValueError("runtime 控制命令不属于当前 run/协议")
+        self._control_id = command["command_id"]
+        return True
 
     def _new_cookie(self, role: int) -> int:
         """会话+安装序号+角色生成唯一 cookie；耗尽时抛错，绝不回绕误认旧回调。"""
@@ -141,6 +188,15 @@ class NetGuardianController(app_manager.RyuApp):
             removal_reason=record.removal_reason, rule_duration_s=record.rule_duration_s,
             flow_mod_xid=record.flow_mod_xid, barrier_xid=record.barrier_xid, error=record.error,
         ))
+        if self.runtime is not None:
+            captured_ns = time.monotonic_ns()
+            if record_type == "ALERT":
+                record.detected_monotonic_ns = captured_ns
+            elif record_type == "BARRIER_CONFIRMED":
+                record.barrier_reply_monotonic_ns = captured_ns
+            data = dict(self._security_rows[-1], detection_monotonic_ns=record.detected_monotonic_ns,
+                        barrier_reply_monotonic_ns=record.barrier_reply_monotonic_ns)
+            self.runtime.emit(record_type, data, record.event_id, captured_ns)
 
     def _flush_security_events(self, directory: Optional[Path] = None) -> None:
         """单 poll writer 追加 security_events.csv；无真实告警则不创建文件。
@@ -149,7 +205,7 @@ class NetGuardianController(app_manager.RyuApp):
         """
         if not self._security_rows:
             return
-        root = Path(directory) if directory is not None else Path(__file__).resolve().parent / self.monitoring.settings.results_directory
+        root = Path(directory) if directory is not None else self._results_directory()
         path = root / "security_events.csv"
         present = path.exists() and path.stat().st_size > 0
         if present:
@@ -227,6 +283,10 @@ class NetGuardianController(app_manager.RyuApp):
     def _evaluate_ids(self, now: float) -> None:
         """唯一调度协程发布封闭窗口，严格超阈值且无活动缓解时才触发动作。"""
         for window in self.ids.evaluate(now):
+            if self.runtime is not None:
+                self.runtime.emit("IDS_WINDOW", dict(index=window.index, start_mono_s=window.start_mono_s,
+                                  end_mono_s=window.end_mono_s, confirmed_new_flows=window.confirmed_new_flows,
+                                  rate_new_flows_per_s=window.rate_new_flows_per_s, threshold=window.threshold_new_flows_per_s))
             if window.suspicious:
                 self._begin_mitigation(window, now)
         self._tracked_cookies = {cookie: record for cookie, record in self._tracked_cookies.items()
@@ -338,8 +398,13 @@ class NetGuardianController(app_manager.RyuApp):
             return None
         result = super().start()
         if not self._monitor_running:
+            self._runtime_started = True
             self._monitor_running = True
+            self._monitor_status = "STARTING"
             self._monitor_thread = hub.spawn(self._monitor_loop)
+            if self.runtime is not None:
+                self.runtime.emit("CONTROLLER_STARTED", {})
+                self._publish_runtime_status()
         return result
 
     def stop(self) -> None:
@@ -353,6 +418,10 @@ class NetGuardianController(app_manager.RyuApp):
             super().stop()
         finally:
             self._flush_security_events()  # 先停框架 handler，最后刷新其可能排队的生命周期行。
+            if self.runtime is not None:
+                self._monitor_status = "STOPPED"
+                self.runtime.emit("CONTROLLER_STOPPED", {})
+                self._publish_runtime_status("STOPPED")
 
     def _request_statistics(self) -> None:
         """为完整配置 roster 开始一个周期，仅向在线 datapath 发送 flow/port 请求。
@@ -383,17 +452,38 @@ class NetGuardianController(app_manager.RyuApp):
         """
         try:
             while self._monitor_running:
+                if self._stop_monitoring_requested():
+                    break
                 started = time.monotonic()
                 self._request_statistics()
                 hub.sleep(self.monitoring.settings.reply_timeout_s)
                 snapshots = self.monitoring.finalize()
-                record_csv(Path(__file__).resolve().parent / self.monitoring.settings.results_directory, snapshots)
+                record_csv(self._results_directory(), snapshots)
+                if self.runtime is not None:
+                    snapshot = network_active_snapshot(snapshots["monitoring_intervals.csv"])
+                    self.runtime.emit("MONITORING_SNAPSHOT", dict(snapshot, interval_id=self.monitoring.interval_id))
+                    if snapshot["complete"]:
+                        self._last_complete_interval = self.monitoring.interval_id
+                        self._last_complete_ns = time.monotonic_ns()
+                    self._monitor_status = "RUNNING"
+                    self._publish_runtime_status()
                 self._evaluate_ids(time.monotonic())
                 self._flush_security_events()
+                if self._stop_monitoring_requested():
+                    break
                 hub.sleep(max(0.0, self.monitoring.settings.poll_interval_s - (time.monotonic() - started)))
         except Exception:
             self._monitor_running = False
+            self._monitor_status = "ERROR"
             self.logger.exception("monitoring_stopped_after_error")
+        finally:
+            self._monitor_running = False
+            if self._monitor_status != "ERROR":
+                self._monitor_status = "STOPPED"
+            if self.runtime is not None:
+                self._flush_security_events()
+                self.runtime.emit("MONITORING_STOPPED", dict(command_id=self._control_id, status=self._monitor_status))
+                self._publish_runtime_status()
 
     def _statistics_reply(self, event: Any, kind: str) -> None:
         """只接受当前连接的 multipart 回复，委托收集器；不在事件 handler 写 CSV。"""
@@ -441,6 +531,9 @@ class NetGuardianController(app_manager.RyuApp):
             cookie=config.TABLE_MISS_COOKIE, idle_timeout=0,
         )
         self.logger.info("switch_features timestamp=%s dpid=%016x", _timestamp(), datapath.id)
+        if self.runtime is not None:
+            self.runtime.emit("SWITCH_CONNECTED", dict(dpid=f"{datapath.id:016x}"))
+            self._publish_runtime_status()
 
     @set_ev_cls(ofp_event.EventOFPStateChange, [MAIN_DISPATCHER, DEAD_DISPATCHER])
     def state_change_handler(self, event: Any) -> None:
@@ -464,6 +557,9 @@ class NetGuardianController(app_manager.RyuApp):
             del self.datapaths[datapath.id]
             self.mac_to_port.pop(datapath.id, None)
             self.logger.info("switch_disconnected timestamp=%s dpid=%016x", _timestamp(), datapath.id)
+            if self.runtime is not None:
+                self.runtime.emit("SWITCH_DISCONNECTED", dict(dpid=f"{datapath.id:016x}"))
+                self._publish_runtime_status()
 
     def _add_flow(
         self, datapath: Any, priority: int, match: Any, actions: List[Any], *,

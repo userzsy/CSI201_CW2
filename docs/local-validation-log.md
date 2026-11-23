@@ -1,8 +1,8 @@
-# Local validation log - Phases 0, 1, 2, 3 and 4
+# Local validation log - Phases 0, 1, 2, 3, 4 and 5
 
 Sections A-J and the original handoff inventory below are the preserved historical
 Phase 0 record. Phase 1 results are preserved in section K, Phase 2 in section L,
-Phase 3 in section M, and current Phase 4 results are appended in section N.
+Phase 3 in section M, Phase 4 in section N, and current Phase 5 results in section O.
 Older skeleton/status/stop instructions describe their
 historical boundary rather than the subsequently authorized phase.
 
@@ -587,3 +587,151 @@ h8 blocking and legitimate continuity; stopping abnormal traffic before observed
 recovery; genuine security CSV/flow dumps and lost/error/reconnect behavior. Barrier
 latency is an ordered-installation marker, not fabricated packet-probe timing.
 **Stop after Phase 4 commit/push. Do not implement Task 5.**
+
+## O. Phase 5 local validation
+
+Date: **2026-11-23**, user timezone Asia/Shanghai. Authorized scope: Task 5
+integration/performance implementation, local verification, exact requested commit
+and non-force push. Real Ubuntu experiments and Phase 6 are outside this execution.
+Sections A-N above preserve their historical evidence and stop/status instructions;
+they are not current Phase 5 claims. This section is sealed before commit.
+
+### Preflight and source review
+
+Before edits, main and origin/main matched remote main at
+0e1ef1c349e8762ef23f1764dfeb73ec2aec259f (Phase 4); tree clean. Earlier Phase 1-3
+commits remained ancestors. All **207 prior tests passed**, 1.346s, before changes.
+Read AGENTS, README, architecture/plan/contracts/log, original Phase 0 audit,
+existing Codes/*.py and tests. The source PDF pp.5/6/8 was freshly text-extracted;
+p.5 was rendered using existing Poppler and visually inspected. No PDF changed.
+
+PDF SHA256: D0D4A11F04DB0F58383AC24FF52AF58B3DC6B4262EDCCFADC7A4DB8B75D6C941
+(431626 bytes). Historical audit SHA256:
+CE21B4481A6766D5188FB40737A83B4C55CA9A85F0958021E45C1C444A733747.
+Original Table1 IP/MAC, Fig1 topology and controller endpoint remain unchanged.
+
+Primary API review: Python's [monotonic_ns documentation](https://docs.python.org/3/library/time.html#time.monotonic_ns)
+supports integer elapsed timestamps; same OS/boot/time namespace is required here.
+Existing Ryu [manager source](https://raw.githubusercontent.com/faucetsdn/ryu/master/ryu/cmd/manager.py)
+was reviewed for listen flags and KeyboardInterrupt/finally AppManager.close,
+supporting SIGINT-first shutdown (installed VM version still needs validation).
+Linux [proc_net_tcp documentation](https://docs.kernel.org/networking/proc_net_tcp.html)
+supports local address/state/inode parsing; the runner checks actual LISTEN and
+PID socket ownership without a probe connection. Online documentation does not
+prove the supplied VM's exact installed behavior.
+
+### Implemented scope and measurement decisions
+
+Canonical experiment.py coordinates existing topology/server/traffic/controller/
+monitoring/tracker interfaces. New runtime.py is a necessary standard-library
+shared serialization/listener/status helper rather than duplicated business logic.
+Config adds frozen ExperimentConfig without changing earlier executable statements.
+Traffic adds a reusable async handle and bounded nonoverlapping source-port ranges,
+retaining old synchronous APIs and Task 3 default50. Monitoring shares one
+network_active_snapshot helper between its graph and Task 5 runtime aggregation.
+Controller adds runtime outputs/hooks to its existing poller, no extra scheduler,
+Ryu handler or second IDS/counting path. Forwarding/policy/mitigation business
+methods remain unchanged.
+
+Startup waits on owned healthy Ryu PID, actual owned listener, run/PID status,
+all expected s1-s3 DPIDs and fresh complete monitoring, then existing h7 READY.
+Fresh UUID directories/manifests isolate every controller/network/server and its
+IDS/tracker/MAC/statistics state. Atomic status/control ACK and single-producer
+JSONL retain integer ns, run/event/cookie identities and UTC display timestamps.
+Bad complete rows/mixed runs fail; partial JSONL tails wait. No environment dump
+or credentials are logged.
+
+Functional verification runs once: inventory, four policy ICMP cases, learned
+MAC ports, normal TCP response, flow/port CSV/active snapshot, low-rate no-alert
+including window/grace settlement, high-rate rate>threshold/ALERT/Barrier, exact
+scoped cookie/priority/match DROP in actual flow CSV, failed h8 TCP, successful
+h1 during mitigation, actual FlowRemoved, then restored h8. Stop abnormal traffic
+before recovery. Policy-enabled pingall is absent; Task1 baseline remains separate.
+
+Performance defaults to five full independent restarts, run_01..run_05.
+Normal h1 RTT uses multiple exact per-packet successful replies; losses/raw output
+remain visible and missing RTT is not zero. Active metric is the peak complete
+s1+s2+s3 non-table-miss switch-local entry sum; keep supplementary mean/full series,
+including missing gaps. Policy/DROP/zero-packet installed entries count.
+
+The explicit Phase5 request supersedes earlier child-onset/packet-endpoint
+proposals: detection_ms=(ALERT_ns-runner_launch_ns)/1e6, where launch is captured
+immediately before calling the generator; response_ms=(Barrier_reply_ns-detection_ns)/1e6.
+Subtract integers before conversion; no wall time or Flow_Mod-send substitute.
+Runner launch includes dispatch overhead and is not an observed first SYN;
+Barrier is the required installation marker, separate from functional probes.
+Native timing/rate/threshold calibration remains pending.
+
+Task5 CSV schemas, eval/run IDs, four means and optional sample stdev(n-1) are
+implemented. Exactly five independent COMPLETE records with all metrics and no
+cleanup errors permit official means. Failed/missing/NOT_RUN rows are preserved;
+summary values remain blank for incomplete or non-five-run evaluations. All mode
+runs functional once in separate state; functional failure prevents performance
+startup while leaving NOT_RUN rows. No genuine performance output was generated.
+
+Cleanup attempts owned traffic -> server -> monitoring stop/ACK -> Mininet ->
+Ryu -> logs, including partial startup. Original errors and cleanup errors remain
+separate. A reported monitoring ERROR invalidates cleanup/evaluation rather than
+being accepted as a successful stop. SIGINT precedes bounded terminate/kill
+escalation; no service changes/global kills. Available actual interrupted worker
+results are retained; no missing measurements are invented.
+
+### Local execution and scope protection
+
+Interpreter: existing bundled Python3.12.14, same as prior phases; command-process
+PATH only, no installations or system-wide environment changes. Fresh Windows
+compileall/unittest execution is recorded below. All new test data/files are under
+automatically cleaned temporary directories, never Codes/results.
+
+The 59 new methods (14 metric, 45 orchestration/runtime/async/controller cases)
+exercise RTT parsing/loss/precision, table-miss/complete roster/peak/mean/gaps,
+exact ns formulas and missing/cross-event Barrier, five-run validity/standard
+deviation, real CSV schemas in temp, owned startup/readiness/freshness/timeout,
+server and network failures, full cleanup/order/idempotence, functional sequencing,
+fresh state/run IDs, source ports, pure import and controller integration hooks.
+Existing 207 methods remain unchanged.
+
+During test authoring, a missing continuation in a new test with-statement caused
+a SyntaxError; it was fixed before the suite passed. Interim full suites passed
+221, 245, 263, 265 and 266 methods as cases were added. No failed test was skipped
+or removed to achieve a pass.
+
+Final fresh checks in this Windows session:
+
+| Check | Command / method | Result |
+|---|---|---|
+| Interpreter | python --version with existing bundled directory in process PATH | Python 3.12.14 |
+| Syntax | python -m compileall -q Codes tests | PASS, exit0 |
+| Full suite | python -m unittest discover -s tests -v | 266 passed, 0 failures/errors/skips, 2.147s |
+| CLI import/help | python Codes/experiment.py --help; python -m Codes.experiment --help | Both exit0, no resource launch |
+| Earlier syntax target | ast.parse(feature_version=(3,8)) on eight changed/new Python files | PASS syntax only; not a Python3.8 runtime test |
+| Comments/types | AST review of 228 class/function definitions across those eight files | Chinese docstrings; all named function arguments/returns typed |
+| Protected scope | Byte comparison to pre-edit HEAD | topology/policy/flow_tracker/tcp_server, PDF/audit and all existing tests unchanged |
+| Earlier configuration | Ordered executable AST statement comparison | Existing config declarations unchanged |
+| Historical log | Compare sections A-N to pre-edit HEAD | Unchanged; Phase5 appended in O |
+| RTM | Compare all94 row identities/source mappings and earlier rows | Only15 Task5 rows changed |
+| Documentation schemas/links | Compare actual RUN_COLUMNS/SUMMARY_COLUMNS; check20 local Markdown paths/anchors | PASS |
+| Evidence inventory/case | Actual Codes/results and Python filenames | Only.gitkeep; one lowercase experiment.py |
+| Whitespace | git diff --check | PASS; existing Git LF->CRLF notices only |
+
+The scoped handoff has11 modified existing files and3 new files (runtime.py and
+the two Phase5 tests), with no runtime logs, CSV/SVG/mock output or credentials.
+Commit staging separately verifies the exact14-file inventory and whitespace.
+
+No Ryu,
+Mininet, OVS, WSL, Docker, package install, namespace traffic, IDS experiment or
+actual performance experiment ran on Windows. No fabricated coursework CSV,
+graph, screenshot or quantitative result exists. Codes/results contains only
+.gitkeep. Real Ubuntu capability inventory, imports/listener/event loop/cleanup,
+functional demonstration, achieved traffic/rates, OpenFlow/Barrier/expiry behavior,
+five actual metric runs and report discussion remain **UBUNTU VALIDATION PENDING**.
+
+Task5 RTM rows only are updated: T5-01..14 IMPLEMENTED / LOCALLY TESTED / UBUNTU
+VALIDATION PENDING; T5-15 discussion stays planned. All 94 requirement identities
+and source mappings remain, other task/submission RTM rows unchanged. New and
+modified Python classes/functions have meaningful Chinese docstrings and typed
+parameters/returns; comments explain ownership/readiness/clock/metrics/cleanup.
+
+Keep experiment.py only; p.5/p.6 Experiment.py case conflict is preserved for
+final Linux packaging review. No report/video/ZIP is created. After the authorized
+Phase5 commit/push and synchronization verification, **STOP; do not start Phase6**.
