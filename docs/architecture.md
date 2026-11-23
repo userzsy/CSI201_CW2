@@ -1,7 +1,7 @@
-# NetGuardian architecture - Phase 0 design with Phase 1-2 implementation
+# NetGuardian architecture - Phase 0 design with Phase 1-3 implementation
 
-Phases 1-2 implement network config/topology, pure policies and the Task 2 Ryu app;
-their local contracts are recorded in section B. Task 3-5 behavior remains a design
+Phases 1-3 implement network config/topology, policies, the Ryu app, traffic/server
+and monitoring; local contracts are recorded in section B. Task 4-5 behavior remains a design
 proposal. All real Ubuntu network validation is pending. The original
 [PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
 coursework requirement; **B** denotes a proposed engineering decision; **C** denotes
@@ -46,14 +46,14 @@ locally tested, supported by Task 4's test needs. Real access remains unverified
 | Module | Responsibility | Planned collaborators / boundary |
 |---|---|---|
 | `topology.py` | Implemented: Mininet construction and separate start/stop lifecycle (Task 1); locally tested with fakes | config; returns a built, NOT started network; experiment later calls start_network; imports stay lazy |
-| `controller.py` | Implemented Task 2 RyuApp: Packet_In, per-DPID learning/movement, IPv4 policy, Flow_Mod and Packet_Out; local API-stub tests only | config/policy; owns datapath sends/events; stats/IDS/mitigation remain unimplemented |
-| `traffic_generator.py` | ICMP and normal/high-rate TCP (Task 3) | config; launches bounded processes through Mininet host handles; tcp_server receives TCP |
-| `monitoring.py` | Poll scheduling advice, reply processing, flow/port CSV, interval summaries, graphs (Task 3) | controller supplies stats events; standard-library pure aggregation; plotting adapter chosen from VM tools |
+| `controller.py` | Task 2 plus Task 3 single cooperative stats poller and flow/port reply adapters; local API-stub tests only | config/policy/monitoring; sole datapath/event owner; IDS/mitigation unimplemented |
+| `traffic_generator.py` | Implemented ICMP, persistent TCP and distinct-source-port TCP | config; bounded Host.popen argv workers in source namespace; TCP server receives line-framed messages |
+| `monitoring.py` | Implemented multipart assembly, flow/port CSV, interval summaries and standard-library SVG | controller supplies correlated requests/replies; fixed required roster; reset-aware host-ingress deltas |
 | `experiment.py` | Start/verify/measure/collect/clean up; five independent runs (Task 5) | config, topology, traffic_generator, tcp_server, completed monitoring outputs; manages controller subprocess |
-| `config.py` | Implemented: unchanged Task 1 data/validator plus Task 2 host identities, priorities, cookies and idle timeout | topology/policy/controller and tests; no Ryu or Mininet import |
+| `config.py` | Unchanged Task 1 data/validator and Task 2 settings; appended Task 3 frozen settings and host_ip resolver | all implemented modules/tests; no Ryu or Mininet import |
 | `policy.py` | Implemented pure PolicyAction/PolicyDecision/check_policy | resolves IPv4 hosts from config; no Ryu/Mininet import or OpenFlow construction |
 | `flow_tracker.py` | Pure directional TCP keys, run-scoped dedup, first-seen windows and statistics confirmation | controller; no network I/O |
-| `tcp_server.py` | Bounded TCP service in h7 namespace | experiment lifecycle and traffic_generator clients; standard-library sockets in future implementation |
+| `tcp_server.py` | Implemented h7 line-framed standard-library TCP service, per-client threads and explicit start/stop | Host.popen process readiness; traffic clients; no real local sockets tested |
 
 ### Phase 1 contracts and current validation boundary
 
@@ -65,7 +65,7 @@ is a bare IPv4 address. validate_network_config checks structures, unique names,
 normalized IP/MAC identity, IPv4 prefixes, MAC/DPID syntax, attachments, endpoints,
 undirected duplicate/self links, switch ports, controller and OpenFlow13 before
 any allocation. This records Phase 1; Phase 2 adds only the policy/rule constants
-below. Traffic, monitoring, IDS and experiment parameters remain absent.
+below. Phase 3 adds the settings described below; IDS/experiment parameters remain absent.
 
 DPIDs are 16 lowercase hex digits: s1=0000000000000001,
 s2=0000000000000002, s3=0000000000000003. Each switch's positive ports are
@@ -155,6 +155,67 @@ environment. The Task 1 lab-controller universal pingall baseline remains separa
 from Task 2's intentional h6-h7 denial. See validation-log section L for this
 phase's executed checks; no runtime flow dump or reachability evidence exists yet.
 
+### Phase 3 implemented traffic and monitoring contract
+
+All numeric defaults below are engineering starting points, not source values or
+measured/calibrated rates: requested ICMP/TCP-message rate 10/s, high-rate TCP
+connection attempts 50/s, duration 10 s, payload 128 bytes, destination TCP port
+5001, socket timeout 1 s, process shutdown grace 3 s, maximum payload 65536 bytes.
+Source ports 20000..60999 are allocated once in ascending order within a high-rate
+run; a ceil(rate*duration) budget beyond that pool is rejected before launch.
+The server's newline framing adds one byte per message and returns OK plus newline.
+
+Public run_icmp/run_tcp/run_high_rate_tcp take a Mininet source Host; their only
+launcher is Host.popen with an argv list and shell=False. The worker CLI requires
+a Linux non-root network namespace; TCP/ping bind the configured source IP. Host
+names resolve through NETWORK_CONFIG. Normal TCP keeps one connection, requests
+TCP_NODELAY and paces acknowledged application messages. High-rate TCP creates,
+binds, connects, exchanges a small frame and closes for each unique source port;
+failures consume their port and are recorded, not retried on that tuple. Slow
+connections reduce achieved rate rather than causing a catch-up burst. Requested
+TCP message pps cannot guarantee on-wire packet pps due to TCP segmentation,
+ACKs and retransmission; source audit F-07's real-rate verification remains open.
+ICMP uses existing Linux ping with -i/-c/-w, bounded by the worker duration, and
+parses actual transmitted/received statistics. No new package is needed.
+
+TCPService owns a ThreadingTCPServer: one accept thread plus one thread per
+client, bounded newline frames, one response per frame, and timestamped connection
+logs with actual received payload bytes/errors. Idle timeout checks do not close
+a valid slow persistent client. start_server(h7) launches in h7 and waits for a
+READY line printed only after listen; stop_server terminates/waits then kills only
+that owned process if needed. Worker signals stop accept, close owned client
+sockets, and join threads. Local tests use in-memory listeners/clients only.
+
+One controller hub coroutine starts/stops with the Ryu application. Every 2 s it
+begins a required-roster cycle and sends flow and all-port requests to connected
+s1-s3, assigning/registering each XID before send. Both kinds have a 1 s reply
+deadline. Ryu handlers only delegate DPID/kind/XID/more/body; no handler does CSV
+I/O or graph rendering. Each final multipart piece completes only its own request.
+Late/duplicate/wrong-XID and old-connection replies are ignored. Polling CSV writes
+are single-writer; failures stop collection with a log. File I/O and high-load
+scheduler responsiveness require VM validation. Graphs are an explicit offline step.
+
+Monitor keeps the configured three-switch roster and required host-facing ports
+separate from current connections (F-06 contract resolved locally). At deadline it
+emits one status row for every required switch, including disconnected ones.
+Complete flow replies may be recorded independently from complete port replies;
+the interval is COMPLETE only when both are complete. Partial multipart rows are
+discarded. Flow summaries exclude only known table-miss (table0/priority0/cookie0/
+empty match), sum current non-table-miss entry counters and take maximum duration
+(empty duration for zero entries); these are cumulative-entry snapshots, not
+instantaneous or unique end-to-end traffic. Policy DROP entries count as active.
+
+Port deltas require adjacent completed samples, nondecreasing supported counters,
+nonregressing duration and positive actual reply-time separation. First/reset/
+disconnect/missing replies or ports produce gaps; unsigned all-ones unsupported
+counters stay empty. Whole-switch host-ingress volume requires every selected
+host port to have a valid RX delta. Mbps = sum(delta_rx_bytes*8/elapsed_s/1e6)
+over those ports, kept as three separate switch series. No inter-switch link sum
+is called unique network payload. The active graph sums switch-local entries
+only when all three required interval rows are COMPLETE. Missing data breaks
+lines; true zero remains zero. Both labeled SVGs read existing CSV and select one
+run; unit fixtures stay temporary. Exact schemas/APIs are in interface-contracts.
+
 Required external dependencies remain in runtime adapters. Pure config, policy,
 tracking, and aggregation are designed for Windows `unittest`. Local fakes do not
 prove Ryu event timing, Mininet namespaces, OVS rules, or wire behavior.
@@ -178,11 +239,11 @@ prove Ryu event timing, Mininet namespaces, OVS rules, or wire behavior.
    duration, destination, and TCP destination port. Distinct source ports create
    distinct h8 TCP connection attempts; simply increasing bytes in one connection
    does not satisfy new-flow detection. Attempts, connections, and data packets
-   are logged distinctly; **C** precise packet-rate pacing needs an approved
-   definition and VM capability check, not a silent rename to byte rate.
+   are logged distinctly; Phase 3 specifies ICMP pacing and requested TCP-message
+   pacing above. **C** achieved on-wire packet pps still needs VM verification.
 4. **Flow/port statistics (A pp.3-4).** One controller-owned periodic scheduler
    requests both statistics types from every connected switch. Track dpid/xid and
-   multipart completion per interval. monitoring.py parses immutable normalized
+   multipart completion per interval. monitoring.py parses normalized snapshot
    records and writes CSV; incomplete/disconnected samples are flagged, not zeroed.
    Cumulative counters become deltas with reset detection. Flow rows include all
    six mandatory fields and per-switch active count for the same completed sample.
@@ -267,10 +328,10 @@ and threshold in the final report. No live defaults are implemented in Phase 0.
 | C-07 timeout vs sampling | idle5 p.3; stats polling p.3-4 | Packet_In first-seen events independent of rule lifetime; stats may miss expired rules; record gaps |
 | C-08 priorities / stale allowed rules | high-priority DROP p.4; numeric values absent | Priority hierarchy plus explicit source/dest match; test pre-existing forwarding rules |
 | C-09 idle_timeout vs hard_timeout | all dynamic idle5 p.3; finite mitigation p.4 | Deadline-limited reinstall with idle5 and hard remaining lifetime; verify no early access or indefinite extension; seek clarification if needed |
-| C-10 event coordination | Engineering risk for Packet_In plus stats | One Ryu state owner; one scheduler; immutable snapshots; match multipart/xid replies; flush before shutdown |
+| C-10 event coordination | Engineering risk for Packet_In plus stats | Phase 3 implements one hub scheduler, request correlation/deadlines and single CSV writer; no duplicate event owner; native timing pending |
 | C-11 active-flow metric sampling | p.5 excludes table-miss but gives no sampling instant or aggregate | Propose peak network-wide non-table-miss entry count over complete intervals per run; label peak and include policy/DROP entries; seek agreement before experiments |
-| C-12 traffic-volume graph | p.4 does not specify byte/packet, delta/cumulative, or network scope | Propose host-ingress byte deltas per interval; label bytes/interval; preserve raw flow/port counters |
-| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Select and justify using permitted VM capabilities; distinguish attempts/s from packets/s; no numeric assumption yet |
+| C-12 traffic-volume graph | p.4 does not specify byte/packet, delta/cumulative, or network scope | Phase 3 uses reset-aware host-ingress RX deltas, separate switch Mbps series and explicit gaps; preserves raw flow/port counters |
+| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Phase 3 declares uncalibrated defaults and distinguishes requested message pps from connections/s; actual wire pps remains F-07 Ubuntu work; IDS defaults deferred |
 | C-14 mitigation timing accuracy | p.5 effective installation; no clock/probe method | Use same clock, barrier + dump + probe, record acknowledgment and observation bounds; calibrate before five runs |
 | C-15 permitted VM packages / launch mode | p.8 supplied VM, no versions/API/plotting choice supplied | Inventory course VM later; no installs or environment changes now; check package vs ryu-manager import paths |
 | C-16 /16 group labels | Fig.1 groups share 10.0.0.0/16; Table 1 all /16 | Preserve addresses and topology; do not infer routed or VLAN segmentation |

@@ -1,1 +1,313 @@
-"""Planned ICMP and configurable TCP traffic generation; Phase 0 skeleton only."""
+"""Task 3 的 ICMP、持久 TCP 与不同五元组 TCP（PDF pp.3-4，T3-02..05）。
+
+父进程仅用 Mininet Host.popen(argv, shell=False) 在源主机 namespace 启动本文件。
+子进程使用 ping/标准库 socket；导入不启动网络。普通 TCP 的请求 pps 表示应用
+消息节奏，TCP_NODELAY 不能保证线上的分段/重传包速率，实际 pps 必须在 Ubuntu 测量。
+高速模式的 rate 单位明确为 connections/s，不以持久连接重复写入冒充新五元组。
+"""
+
+import argparse
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from typing import Any, Optional
+
+if __package__:
+    from . import config
+else:
+    import config
+
+
+def utc_now() -> str:
+    """返回带 UTC 时区的 ISO 8601 时间；仅用于审计，节奏使用 monotonic。"""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def ensure_namespace(source: str) -> None:
+    """CLI 必须在 Linux 非根网络 namespace；失败抛 RuntimeError，无网络副作用。
+
+    此守卫防止从 Windows/宿主根 namespace 误发流量；TCP 还绑定配置源 IP。
+    namespace 与实际 IP/路由是否就绪最终由课程 VM 验证。
+    """
+    config.host_ip(source)
+    if sys.platform != "linux" or os.stat("/proc/self/ns/net").st_ino == os.stat("/proc/1/ns/net").st_ino:
+        raise RuntimeError("必须通过 Mininet Host.popen 或 Mininet CLI 在主机网络 namespace 中运行")
+
+
+@dataclass
+class TrafficResult:
+    """一次有界任务的实际结果；ICMP 的连接计数为 0，逐连接错误保留在 records。
+
+    attempts: ICMP 实际发送数、普通 TCP 连接尝试数或高速 TCP 连接尝试数。
+    messages_sent 是收到完整成功响应的 TCP 应用消息数（ICMP 为实际发送数），
+    不声称等于线上 TCP 包数；连接成功但响应失败仍记录为已连接加消息错误。
+    """
+
+    mode: str
+    started_at: str
+    ended_at: str = ""
+    attempts: int = 0
+    successful_connections: int = 0
+    failed_connections: int = 0
+    messages_sent: int = 0
+    packets_received: int = 0
+    records: list = field(default_factory=list)
+    errors: list = field(default_factory=list)
+    interrupted: bool = False
+
+
+def validate_parameters(mode: str, source: str, destination: str, rate: float,
+                        duration: float, port: int, payload_size: int,
+                        count: Optional[int] = None) -> None:
+    """纯校验所有 CLI/API 参数；非法值抛 ValueError，且先于创建进程/socket。"""
+    if mode not in ("icmp", "tcp", "high-rate-tcp"):
+        raise ValueError("mode 必须为 icmp/tcp/high-rate-tcp")
+    config.host_ip(source)
+    config.host_ip(destination)
+    for value in (rate, duration):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise ValueError("rate/duration 必须为有限正数")
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("TCP port 必须为 1..65535")
+    if type(payload_size) is not int or not 1 <= payload_size <= config.SERVER_SETTINGS.max_payload_size:
+        raise ValueError("payload-size 超出服务分帧上限")
+    if count is not None and (type(count) is not int or count <= 0 or mode != "icmp"):
+        raise ValueError("count 仅用于 ICMP，且必须为正整数")
+    if mode != "icmp" and destination != config.PROTECTED_SERVER_HOST:
+        raise ValueError("Task 3 TCP 目的必须为 h7")
+    if mode == "high-rate-tcp":
+        if source != "h8":
+            raise ValueError("高速安全实验源必须为 h8")
+        budget = config.TRAFFIC_SETTINGS.last_source_port - config.TRAFFIC_SETTINGS.first_source_port + 1
+        if math.ceil(rate * duration) > budget:
+            raise ValueError("连接尝试预算超过不复用源端口的可用范围")
+
+
+def _stop_process(process: Any) -> None:
+    """只结束本函数持有的子进程，先 terminate，再有界等待/kill；不按名称杀进程。"""
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
+
+
+def _run_host(source_host: Any, mode: str, destination: str, rate: float,
+              duration: float, port: int, payload_size: int, count: Optional[int] = None) -> TrafficResult:
+    """Mininet 适配边界：验证 Host 名称后用 argv 启动 worker，返回其 JSON 结果。
+
+    进程启动/非零退出/结果格式错误抛异常；中断或超时仍清理本任务，不伪造成功。
+    """
+    source = source_host.name
+    validate_parameters(mode, source, destination, rate, duration, port, payload_size, count)
+    argv = [config.TRAFFIC_SETTINGS.python_command, str(Path(__file__).resolve()),
+            "--mode", mode, "--source", source, "--destination", destination,
+            "--rate", str(rate), "--duration", str(duration), "--port", str(port),
+            "--payload-size", str(payload_size)]
+    if count is not None:
+        argv.extend(["--count", str(count)])
+    process = source_host.popen(argv, shell=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8")
+    try:
+        output, error = process.communicate(timeout=duration + 2 * config.SERVER_SETTINGS.shutdown_timeout_s)
+        if process.returncode != 0:
+            raise RuntimeError(f"流量 worker 失败: {error.strip()}")
+        return TrafficResult(**json.loads(output))
+    finally:
+        _stop_process(process)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+
+
+def run_icmp(source_host: Any, destination: str, packet_rate_pps: float = config.TRAFFIC_SETTINGS.packet_rate_pps,
+             duration_s: float = config.TRAFFIC_SETTINGS.duration_s, count: Optional[int] = None) -> TrafficResult:
+    """在选定 Mininet Host 中执行 ICMP，返回实际 ping 汇总；异常/清理见 _run_host。"""
+    return _run_host(source_host, "icmp", destination, packet_rate_pps, duration_s,
+                     config.SERVER_SETTINGS.port, config.TRAFFIC_SETTINGS.payload_size, count)
+
+
+def run_tcp(source_host: Any, destination: str = "h7", packet_rate_pps: float = config.TRAFFIC_SETTINGS.packet_rate_pps,
+            duration_s: float = config.TRAFFIC_SETTINGS.duration_s, port: int = config.SERVER_SETTINGS.port,
+            payload_size: int = config.TRAFFIC_SETTINGS.payload_size) -> TrafficResult:
+    """在源 Host 中用一个持久 TCP 连接发送有节奏消息；返回实际结果，不自动重连。"""
+    return _run_host(source_host, "tcp", destination, packet_rate_pps, duration_s, port, payload_size)
+
+
+def run_high_rate_tcp(source_host: Any, destination: str = "h7",
+                      connection_rate_per_s: float = config.TRAFFIC_SETTINGS.connection_rate_per_s,
+                      duration_s: float = config.TRAFFIC_SETTINGS.duration_s,
+                      port: int = config.SERVER_SETTINGS.port,
+                      payload_size: int = config.TRAFFIC_SETTINGS.payload_size) -> TrafficResult:
+    """h8 的有界逐连接实验；每次不同源端口，失败照常记录，不产生 IDS/缓解逻辑。"""
+    return _run_host(source_host, "high-rate-tcp", destination, connection_rate_per_s,
+                     duration_s, port, payload_size)
+
+
+def _exchange(client: Any, payload: bytes) -> None:
+    """发送一条换行分帧消息并精确读取响应；EOF/错误响应抛 OSError。"""
+    client.sendall(payload + b"\n")
+    response = b""
+    while len(response) < len(config.SERVER_SETTINGS.response):
+        chunk = client.recv(len(config.SERVER_SETTINGS.response) - len(response))
+        if not chunk:
+            raise OSError("服务器在响应完成前断开")
+        response += chunk
+    if response != config.SERVER_SETTINGS.response:
+        raise OSError("服务器响应不符合协议")
+
+
+def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socket.socket,
+                clock: Any = time.monotonic, sleep: Any = time.sleep) -> TrafficResult:
+    """socket 边界可注入；顺序尝试限速、不追赶突发，失败消耗源端口且绝不复用。
+
+    连接/响应超时可降低实际速率，记录实际尝试，不声称达到请求速率。普通 TCP
+    只建一次连接，高速 TCP 每次建/关连接；所有路径 finally close。
+    """
+    result = TrafficResult(options.mode, utc_now())
+    start = clock()
+    deadline, due = start + options.duration, start
+    client = None
+    try:
+        while not stop.is_set() and clock() < deadline:
+            if options.mode == "high-rate-tcp" and result.attempts >= math.ceil(options.rate * options.duration):
+                break  # 浮点时间边界也不能多消耗一个源端口，超过预先校验的预算。
+            while not stop.is_set() and clock() < min(due, deadline):
+                sleep(min(0.1, due - clock(), max(0.0, deadline - clock())))
+            if stop.is_set() or clock() >= deadline:
+                break
+            if client is None:
+                source_port = (config.TRAFFIC_SETTINGS.first_source_port + result.attempts
+                               if options.mode == "high-rate-tcp" else 0)
+                result.attempts += 1
+                record = dict(source_port=source_port, started_at=utc_now(), connected=False, error="")
+                result.records.append(record)
+                try:
+                    client = socket_factory(socket.AF_INET, socket.SOCK_STREAM)
+                    client.settimeout(min(config.SERVER_SETTINGS.socket_timeout_s, max(0.001, deadline - clock())))
+                    client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    client.bind((config.host_ip(options.source), source_port))
+                    client.connect((config.host_ip(options.destination), options.port))
+                    record["source_port"] = client.getsockname()[1]
+                    record["connected"] = True
+                    result.successful_connections += 1
+                except OSError as error:
+                    result.failed_connections += 1
+                    record["error"] = str(error)
+                    result.errors.append(str(error))
+                    if client is not None:
+                        client.close()
+                    client = None
+                    record["ended_at"] = utc_now()
+                    if options.mode == "tcp":
+                        break
+            if client is not None:
+                try:
+                    client.settimeout(min(config.SERVER_SETTINGS.socket_timeout_s, max(0.001, deadline - clock())))
+                    _exchange(client, b"x" * options.payload_size)
+                    result.messages_sent += 1
+                except OSError as error:
+                    result.records[-1]["error"] = str(error)
+                    result.errors.append(str(error))
+                    if options.mode == "tcp":
+                        break
+                finally:
+                    if options.mode == "high-rate-tcp":
+                        client.close()
+                        client = None
+                        result.records[-1]["ended_at"] = utc_now()
+            # 起始时间至少相隔 1/rate；连接耗时过长后不积累补发债务。
+            due = max(due + 1.0 / options.rate, clock())
+    finally:
+        if client is not None:
+            client.close()
+            result.records[-1]["ended_at"] = utc_now()
+        result.interrupted = stop.is_set()
+        result.ended_at = utc_now()
+    return result
+
+
+def _icmp_worker(options: Any) -> TrafficResult:
+    """在已经验证的 namespace 内运行 Linux ping；只从真实汇总解析发送/接收数。"""
+    result = TrafficResult("icmp", utc_now())
+    count = min(options.count, math.ceil(options.rate * options.duration)) if options.count else math.ceil(options.rate * options.duration)
+    argv = ["ping", "-n", "-I", config.host_ip(options.source), "-i", str(1.0 / options.rate),
+            "-c", str(count), "-w", str(math.ceil(options.duration)), config.host_ip(options.destination)]
+    process = subprocess.Popen(argv, shell=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, encoding="utf-8", env={**os.environ, "LC_ALL": "C"})
+    try:
+        try:
+            output, error = process.communicate(timeout=options.duration)
+        except subprocess.TimeoutExpired:
+            process.send_signal(signal.SIGINT)  # ping 的 SIGINT 会打印已实际完成的统计。
+            output, error = process.communicate(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
+        match = re.search(r"(\d+) packets transmitted, (\d+) (?:packets )?received", output)
+        if match is None:
+            raise RuntimeError(f"ping 未返回可解析的实际统计: {error or output}")
+        result.attempts, result.packets_received = map(int, match.groups())
+        result.messages_sent = result.attempts
+        result.records.append(dict(stdout=output, stderr=error, exit_code=process.returncode))
+        if process.returncode not in (0, 1):
+            result.errors.append(error or f"ping exit {process.returncode}")
+    finally:
+        _stop_process(process)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+        result.ended_at = utc_now()
+    return result
+
+
+def main(argv: Optional[list] = None) -> None:
+    """CLI 校验参数及 namespace 后执行 worker，stdout 输出单个 UTF-8 JSON。
+
+    argv 为可选参数列表；错误由 argparse/异常给出非零退出；Ctrl+C 清理资源。
+    """
+    parser = argparse.ArgumentParser(description="Task 3 namespace traffic; ICMP pps / TCP message pps / high-rate connections/s")
+    parser.add_argument("--mode", choices=("icmp", "tcp", "high-rate-tcp"), required=True)
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--destination", default=config.PROTECTED_SERVER_HOST)
+    parser.add_argument("--rate", type=float, default=None, help="icmp: packets/s; tcp: requested application messages/s; high-rate-tcp: connections/s")
+    parser.add_argument("--duration", type=float, default=config.TRAFFIC_SETTINGS.duration_s)
+    parser.add_argument("--port", type=int, default=config.SERVER_SETTINGS.port)
+    parser.add_argument("--payload-size", type=int, default=config.TRAFFIC_SETTINGS.payload_size)
+    parser.add_argument("--count", type=int)
+    options = parser.parse_args(argv)
+    if options.rate is None:
+        options.rate = (config.TRAFFIC_SETTINGS.connection_rate_per_s if options.mode == "high-rate-tcp"
+                        else config.TRAFFIC_SETTINGS.packet_rate_pps)
+    try:
+        validate_parameters(options.mode, options.source, options.destination, options.rate,
+                            options.duration, options.port, options.payload_size, options.count)
+    except ValueError as error:
+        parser.error(str(error))
+    ensure_namespace(options.source)
+    stop = threading.Event()
+    if options.mode == "icmp":
+        def interrupt_icmp(*_: Any) -> None:
+            """SIGTERM 也进入 ping 的 finally 清理，避免父 worker 退出后遗留 ping。"""
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM, interrupt_icmp)
+        result = _icmp_worker(options)
+    else:
+        # 信号仅设置停止标志，socket timeout 给出有界退出，不在 handler 中做网络 I/O。
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        signal.signal(signal.SIGINT, lambda *_: stop.set())
+        result = _tcp_worker(options, stop)
+    print(json.dumps(asdict(result), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

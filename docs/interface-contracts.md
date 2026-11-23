@@ -1,8 +1,8 @@
 # Proposed interfaces and data contracts
 
-**Phase 1-2 contracts:** network config/topology and Task 2 policy/controller APIs
-below are implemented under the user's phase-specific authorizations. Task 3-5
-interfaces and data schemas remain unimplemented proposals. Formats are **B - engineering
+**Phase 1-3 contracts:** network config/topology, policies/controller and Task 3
+traffic/server/monitoring APIs below are implemented under phase-specific approvals.
+Task 4-5 interfaces/data schemas remain unimplemented proposals. Formats are **B - engineering
 decisions**, except explicitly identified coursework fields/semantics. Authoritative source:
 [Coursework_II.pdf](reference/Coursework_II.pdf), especially pp.1-5.
 
@@ -13,7 +13,7 @@ decisions**, except explicitly identified coursework fields/semantics. Authorita
 - Each run gets an explicit unique run_id string; each sample gets a run-local interval_id integer. UUID strings are a proposed standard-library choice for run/event IDs, not a PDF requirement. No identifier embeds a measured result.
 - CSV uses UTF-8, one header, comma delimiter, decimal point, and empty optional cells. Required booleans use true/false; counts are nonnegative integers; missing data is empty with an explicit sample/run status, never fabricated zero.
 - Configuration and normalized records are plain immutable-in-use values. The controller owns mutable datapaths, MAC tables, tracker and monitoring collection. The experiment process owns Mininet, child-process handles and per-run directories. No Python object is shared implicitly across processes.
-- All outputs are relative to an explicit run directory under Codes/results; refuse path escape from the repository. Future CSV names are engineering proposals except `security_events.csv`, which is explicitly required (p.5).
+- Phase 3 appends run-identified CSVs directly under Codes/results by default; future Task 5 may select a run subdirectory. The offline CLI refuses paths outside Codes/results. Test APIs accept explicit temporary directories. Phase 3 CSV names below are now implemented; security_events.csv remains a future explicit p.5 requirement.
 - Public imports should work from repository root as Codes modules; proposed launcher passes repository root in the child process import path without system-wide Python changes. Confirm actual `ryu-manager` and host-child launch behavior in the VM before accepting this design.
 
 ## config.py
@@ -57,6 +57,16 @@ POLICY_DROP_COOKIE=2, COOKIE_EXACT_MASK=0xffffffffffffffff and FLOW_TABLE_ID=0
 are the only added rule settings. Priority/cookie choices are engineering decisions;
 the five-second dynamic idle timeout is explicit source p.3. NETWORK_CONFIG and
 the Phase 1 structures/validator/topology.py remain unchanged in behavior.
+
+Phase 3 appends frozen TrafficSettings/ServerSettings/MonitoringSettings and the
+instances TRAFFIC_SETTINGS/SERVER_SETTINGS/MONITORING_SETTINGS. Defaults: ICMP/TCP
+requested message rate 10/s, connection rate 50/s, duration 10 s, payload 128 bytes,
+source ports 20000..60999, worker command python3; server port5001, socket timeout1 s,
+shutdown grace3 s, frame limit65536 bytes, response b"OK\n"; poll2 s, reply timeout1 s,
+results_directory="results", active_graph="active_flows.svg",
+traffic_graph="traffic_volume.svg". These uncalibrated engineering defaults are
+not PDF requirements or claimed measurements. host_ip(name) -> str resolves a
+configured host's IPv4; unknown names raise ValueError. No duplicate host data.
 
 | Group | Fields / meaning | Provenance |
 |---|---|---|
@@ -168,60 +178,84 @@ reach the observation path before relying on this contract.
 
 ## traffic_generator.py and tcp_server.py
 
-| Proposed interface | Inputs | Output / lifecycle |
-|---|---|---|
-| run_icmp(source_host, destination_ip, packet_rate_pps, duration_s, run_context) | Mininet source handle, valid selected destination and bounded positive parameters | Traffic job handle and eventual execution summary; actual RTT output retained |
-| run_tcp(source_host, destination_ip, tcp_dst_port, packet_rate_pps, duration_s, run_context) | Client/server configuration, pacing and duration | Normal TCP job; actual attempts/connections/packets distinguished |
-| run_high_rate_tcp(source_host, destination_ip, tcp_dst_port, packet_rate_pps, attempt_rate_per_s, duration_s, run_context) | h8/h7 for required security test; distinct source-port attempts; bounded load | High-rate job with actual traffic-start acknowledgment, pacing/result metadata |
-| start_server(h7_host, bind_ip, tcp_port, run_context) | h7 handle and server parameters | Owned server process handle; returns ready only after real listen readiness |
-| stop_server(server_handle) | Owned handle | Bounded termination and exit status, no unrelated process kill |
+Implemented APIs are synchronous and bounded; they supersede Phase 0's proposed
+run_context/job-handle signatures. No Task 5 orchestration is implemented.
 
-The proposed traffic job handle exposes wait/stop and stores process IDs, command,
-start/end timestamps, exit status and raw-output locations. Experiment is the
-owner and cleans jobs up in a finally path. No job depends on global host names in
-the Windows namespace. The h7 server consumes received bytes so TCP generation
-does not become an unintended persistent backpressure test.
+| Actual interface | Inputs / result / failure |
+|---|---|
+| run_icmp(source_host, destination, packet_rate_pps=10, duration_s=10, count=None) -> TrafficResult | Source Mininet Host; configured destination name; actual ping counters/raw output; optional count caps ceil(rate*duration) |
+| run_tcp(source_host, destination="h7", packet_rate_pps=10, duration_s=10, port=5001, payload_size=128) -> TrafficResult | One persistent connection; paced acknowledged application messages; no automatic reconnect |
+| run_high_rate_tcp(source_host, destination="h7", connection_rate_per_s=50, duration_s=10, port=5001, payload_size=128) -> TrafficResult | h8 only; one new source port/connection per attempt, one message then close; failures recorded and pacing continues |
+| validate_parameters(mode, source, destination, rate, duration, port, payload_size, count=None) -> None | Pure; ValueError before launch for invalid/nonfinite/nonpositive values, names/scope, ports/payload or source-port budget |
+| start_server(h7_host, port=5001) -> Popen | Host.popen in h7; bounded wait for actual post-listen READY line; launch/readiness errors clean up owned child and propagate |
+| stop_server(server_handle) -> None | terminate/wait, then kill/wait only if necessary; close stdout; no process-name/global kills |
+| TCPService(bind_ip, port, server_factory=...) | Constructor does not bind; start() returns self after listen/thread start, stop() closes accept/client resources and joins threads; socket errors visible/logged |
 
-Packet transmission rate must remain a supported parameter (p.3). A socket write
-rate does not guarantee wire packet rate due to buffering/segmentation/retransmit;
-the concrete permitted generation method must be chosen and its actual behavior
-verified in the VM in Phase 3. Connection attempts/s controls new five-tuples for
-Task 4 and is distinct. The source does not require spoofing, raw packets, a
-specific payload size, or a specific third-party traffic tool. Do not assume
-permission to install one. Low/high rates straddle the justified configured IDS
-threshold only after calibration; no result is predicted as if measured.
+TrafficResult fields: mode, started_at, ended_at (UTC ISO 8601), attempts,
+successful_connections, failed_connections, messages_sent, packets_received,
+records, errors, interrupted. For ICMP attempts/messages_sent are actual ping
+transmitted packets and connection counts are zero. For TCP attempts counts socket
+creation/bind/connect attempts, successful_connections means connect returned,
+failed_connections means setup failed; a later payload/response failure is recorded
+as a message error without changing an already successful connection. messages_sent
+counts acknowledged complete application messages. Each TCP attempt record retains
+source_port, started_at, ended_at, connected and error. No requested count is
+reported as achieved. Process nonzero exit, invalid JSON, interruption or timeout
+propagates after owned-process cleanup rather than fabricating a summary.
+
+All public launchers use Host.popen(argv, shell=False), never host.cmd with shell
+interpolation. CLI executes only within a Linux namespace distinct from PID 1's
+root network namespace, and binds configured source IP. Pure imports have no
+Ryu/Mininet/socket side effects. ICMP uses the existing Linux ping with -I/-i/-c/-w,
+interrupts at duration to collect actual summary, and preserves raw stdout/stderr.
+Normal TCP uses TCP_NODELAY and requested application-message pps; TCP buffering,
+segmentation, ACKs and retransmits mean this cannot prove on-wire packet pps.
+High-rate --rate is explicitly connections/s. Slow connections lower achieved
+rate, without catch-up bursts. F-07's VM packet-rate validation remains pending.
+
+Source ports ascend from config.TRAFFIC_SETTINGS.first_source_port (20000) through
+last_source_port (60999), once per run, including failed attempts. Reject a planned
+ceil(rate*duration) budget larger than the pool. Bind/TIME_WAIT failures remain
+visible and do not trigger port reuse. Workers are separate per experiment run;
+no source-port availability or achieved high rate is assumed without VM evidence.
+The line protocol is payload bytes plus newline, response b"OK\n". Server accepts
+concurrent clients with standard-library ThreadingTCPServer; frame limit 65536,
+timeout checks do not close valid idle persistent clients. stop closes owned
+sockets and joins accept/handler threads. Connection logs record timestamp,
+client address, actual received payload bytes and errors, not synthetic evidence.
 
 ## monitoring.py
 
-| Proposed interface / component | Responsibility and boundary |
+| Actual interface | Contract |
 |---|---|
-| begin_interval(run_id, interval_id, connected_dpids, start_mono_s) | Establish expected flow and port replies; return poll intents, not network sends |
-| process_flow_statistics(context, records, multipart_more) | Normalize/accumulate flow replies by dpid/xid; return immutable completed snapshots only after final multipart chunk |
-| process_port_statistics(context, records, multipart_more) | Normalize counters and reset-aware deltas; distinguish host-facing ports |
-| complete_interval(end_mono_s, reply_deadline) | Emit per-switch completion/status and summaries; missing switch/reply is flagged |
-| record_csv(run_directory, snapshots) | Single monitoring writer for flow_statistics.csv, port_statistics.csv, monitoring_intervals.csv |
-| generate_graphs(completed_csv_paths, output_directory) | Two labeled graphs from genuine recorded values using an already available permitted plotting tool |
+| Monitor(settings=MONITORING_SETTINGS, run_id=None) | Pure constructor; UUID run by default; fixed required roster/host ports derived from NETWORK_CONFIG; invalid timeout/interval raises ValueError |
+| begin_interval(connected_dpids, now=None) -> None | One active interval; configured required roster is never replaced by connected subset; establishes shared flow/port deadline |
+| register_request(dpid, kind, xid) -> None | kind is flow/port; controller calls set_xid first and registers before send; reject duplicate request |
+| receive(dpid, kind, xid, records, more, now=None) -> bool | Accumulate only current request chunks up to deadline; final chunk marks completion; wrong/late/duplicate replies return False |
+| disconnect(dpid) -> None | Invalidate prior port baseline and this interval's completeness; current connection identity is checked by controller |
+| finalize(now=None, timestamp=None) -> dict | At/after deadline only; dictionary of three CSV row lists; no partial multipart export; status row for every required switch |
+| record_csv(directory, snapshots) -> None | Single writer, UTF-8 append; validate all headers/schemas/tail newline before writing; I/O errors propagate, no silent repair |
+| generate_graphs(directory, run_id=None) -> tuple[Path, Path] | Read collected monitoring_intervals.csv; select exactly one run, write two SVGs; no fake fallback for absent/invalid data |
 
-controller.py creates actual OpenFlow requests and forwards reply events to these
-components. There is exactly one poll scheduler; monitoring.py does not run an
-independent Ryu application. Request context holds run_id, interval_id, dpid,
-request xid, stats kind and request time. The controller correlates multipart
-messages before emitting a complete sample; no mixing intervals on late replies.
+The controller owns one hub scheduler, real stats requests, both reply handlers and
+DPID object lifetimes. Poll interval 2 s; both request kinds share a 1 s deadline.
+These are uncalibrated engineering defaults, not PDF values. Register XID before
+send to prevent racing replies. Late old-connection replies are suppressed. Each
+interval has per-kind COMPLETE/MISSING_OR_PARTIAL/DISCONNECTED/INVALID states;
+sample_status is COMPLETE only if both kinds are complete. A flow snapshot may
+be individually complete while the interval's port snapshot is missing. Requests
+from unknown switches cannot make the required s1-s3 roster smaller.
 
-Flow packet/byte counters and durations are per switch entry, cumulative since
-that entry was installed. Port counters are cumulative per port; deltas require
-previous state and a reset/disconnect check. Table-miss is identified by explicit
-known rule role/cookie/match, not solely priority zero. Active flow count excludes
-table-miss and includes other installed policy/mitigation rules; label this entry
-count separately from distinct new TCP attempts.
-
-Proposed graph scopes: network total non-table-miss entry count vs time; bytes
-arriving on configured host-facing ports per interval vs time. Do not sum all
-switch link counters as if they were distinct end-to-end traffic. Invalid gaps
-are gaps, not zero volume. Required monitoring fields are present in every flow
-row with the completed interval's active count; interval summary references those
-rows. When there are no non-table-miss flows, emit an honest zero-entry interval
-summary with no invented flow-duration row.
+Counter deltas compare adjacent completed port samples and actual final-reply
+monotonic times. First sample, missing reply/port, reconnect, nonpositive elapsed,
+unsupported uint64-all-ones, duration regression or counter decrease yields a gap.
+No wrap/reset is guessed. Missing any selected host-facing port invalidates the
+whole switch host-ingress volume. Flow counters remain cumulative-entry snapshot
+sums and are not used as instantaneous byte volume. Poll handlers only assemble;
+CSV writes happen in the sole poll coroutine and graph rendering is offline.
+A writer error stops monitoring with an error log. There is no cross-process CSV
+lock/transaction; launch one controller writer and retain/report partial output
+on disk failures. High-load file-I/O responsiveness still needs VM validation.
 
 ## controller.py
 
@@ -260,7 +294,8 @@ is added. New-source and movement logs include timestamp/DPID/MAC/port/old_port.
 The design assumes the specified loop-free topology, not a general loop-detection
 or spanning-tree algorithm.
 
-The following is the retained future Task 3/4 design, not Phase 2 functionality.
+The following is the retained future Task 4 design; Task 3 polling/CSV is now
+implemented as specified above, while security/mitigation APIs remain proposals.
 One Ryu application will remain the sole event/datapath owner. Proposed internal
 components are feature/connection handlers, Packet_In handler, rule builder,
 statistics reply adapters, one poll loop, security evaluator, mitigation deadline
@@ -327,7 +362,8 @@ dropping of failed runs. A phase cannot claim quantitative completion on Windows
 
 ## Data schemas
 
-All schemas below are proposals. `R` means required for a valid applicable row;
+Schemas 2-4 below are implemented in Phase 3; schemas 1/5/6 remain proposals.
+`R` means required for a valid applicable row;
 `O` means optional/conditionally available. Missing required measurement makes a
 row incomplete and prevents it contributing to an asserted valid five-run mean.
 CSV serialization flattens nested key/match data with stable field names; optional
@@ -352,74 +388,67 @@ first_seen_mono_s, first_seen_timestamp, source_host, ingress_dpid and ingress_p
 The unique new-flow identity is `(run_id, all five fields)` under the proposed
 run-scoped reuse rule. This is different from a switch rule identifier.
 
-### 2. Flow Statistics
+### 2. Flow Statistics - implemented flow_stats.csv
 
-| Field | Type | Unit/format / meaning | Required |
-|---|---|---|---|
-| run_id | str | Unique run identifier | R |
-| interval_id | int | Completed monitoring sample | R |
-| timestamp | str | UTC sample completion timestamp | R |
-| sample_mono_s | float | Same-VM monotonic seconds | R |
-| switch_id | str | Canonical datapath ID, mapped to s1/s2/s3 | R |
-| flow_id | str | Stable identity derived from table, priority, cookie and canonical match on this switch | R |
-| table_id | int | OpenFlow table number | R |
-| priority | int | OpenFlow priority | R |
-| cookie | str | Hexadecimal rule cookie | R |
-| match | str | Stable serialized match fields | R |
-| rule_role | str | table_miss, forwarding, policy_drop, mitigation_drop or unknown | R |
-| packet_count | int | Cumulative packets for this entry | R |
-| byte_count | int | Cumulative bytes for this entry | R |
-| flow_duration_s | float | Entry duration, seconds incl. fractional component | R |
-| active_flow_count | int | Completed per-switch non-table-miss entry count for this interval | R |
-| src_ip, dst_ip, src_port, dst_port, protocol | tuple field types above | Populated only when full TCP match is available | O |
+Common identity columns in all three CSVs: run_id, interval_id, timestamp,
+sample_mono_s (seconds, same process monotonic clock), switch_id (16-digit hex).
+Timestamp is UTC ISO 8601 with Z; optional/unavailable values are empty cells.
+Each completed flow multipart snapshot supplies these additional columns:
 
-Unique row: `(run_id, interval_id, switch_id, flow_id)`. Required coursework fields
-are timestamp, switch ID, packet count, byte count, duration and active count
-(p.4); extra identity/match metadata enables audit/dedup. Flow ID describes the
-entry; duration/counter regression indicates a new installation incarnation even
-if the match is reused. That does not create another new TCP key automatically.
+| Columns | Meaning / units |
+|---|---|
+| flow_id | SHA256 identity of table/priority/cookie/canonical match, switch scoped |
+| table_id, priority, cookie, match, rule_role | Integer table/priority, hex cookie, sorted JSON match, table_miss/forwarding/policy_drop/unknown |
+| packet_count, byte_count | Cumulative entry packets/bytes, not per-interval deltas; unsupported stays empty |
+| flow_duration_s, idle_timeout_s | Individual fractional duration in seconds; configured idle timeout in seconds |
+| active_flows | Current switch-local count excluding known table-miss, repeated on every row of this snapshot |
 
-### 3. Port Statistics
+Unique row: run_id/interval_id/switch_id/flow_id. Table-miss is identified by
+table0 AND priority0 AND cookie0 AND empty match, not solely priority zero.
+Policy DROP counts as an active entry. No invented flow row for zero active
+entries; an honest zero count and empty maximum duration live in interval CSV.
+TCP matching fields remain available inside canonical match JSON; Phase 3 does
+not implement tracker confirmation or infer new connection creation from expiry.
 
-| Field | Type | Unit/format / meaning | Required |
-|---|---|---|---|
-| run_id, interval_id, timestamp, sample_mono_s, switch_id | As above | Run/sample/time identity | R |
-| port_no | int | Actual OpenFlow port number | R |
-| rx_packets, tx_packets | int | Cumulative packets | R |
-| rx_bytes, tx_bytes | int | Cumulative bytes | R |
-| duration_s | float | Port duration seconds if supplied by runtime | O |
-| delta_rx_bytes, delta_tx_bytes | int | Bytes since comparable previous sample | O |
-| delta_valid | bool | false at first sample, reset, disconnect or missing predecessor | R |
-| host_facing | bool | From verified source topology/port mapping | R |
+### 3. Port Statistics - implemented port_stats.csv
 
-Unique row: `(run_id, interval_id, switch_id, port_no)`. Only relevant port statistics
-are explicitly required (p.3); these specific field choices are proposed. Never
-subtract unsigned wrap/reset counters into a negative traffic volume.
+Common identity plus port_no; rx_packets, tx_packets, rx_bytes, tx_bytes,
+rx_errors, tx_errors, rx_dropped, tx_dropped; duration_s; host_facing (true/false);
+delta_rx_bytes, delta_tx_bytes, delta_elapsed_s, delta_status. Raw counters are
+cumulative nonnegative counts; bytes use byte units. Durations/elapsed use seconds.
+Only delta_status=VALID permits delta/rate use. FIRST_OR_GAP, RESET, UNSUPPORTED
+or INVALID_TIME marks unavailable deltas. host_facing is derived from original
+links/ports. Empty optional cells are not zero. Switch reconnect clears baselines.
+Unique row: run_id/interval_id/switch_id/port_no. All returned ports are retained;
+only required host-facing ports contribute to switch-local volume.
 
-### 4. Monitoring interval records
+### 4. Monitoring interval records - implemented monitoring_intervals.csv
 
-| Field | Type | Unit/format / meaning | Required |
-|---|---|---|---|
-| run_id, interval_id, switch_id | As above | Unique per-switch interval identity | R |
-| timestamp | str | UTC interval completion | R |
-| window_start_mono_s, window_end_mono_s | float | Monotonic seconds | R |
-| elapsed_s | float | Actual positive window length | R |
-| sample_status | str | COMPLETE, INCOMPLETE or DISCONNECTED | R |
-| active_flow_count | int | Non-table-miss entries; empty when incomplete | O, required if COMPLETE |
-| packet_count, byte_count | int | Sum of current non-table-miss flow counters on this switch, cumulative-entry snapshot | O, required if COMPLETE |
-| flow_duration_s_max | float | Maximum duration among current non-table-miss flow rows; empty if no entries | O |
-| host_ingress_volume_bytes | int | Sum of valid host-facing RX byte deltas for interval | O |
+Common identity plus these exact additional columns:
 
-The mandatory per-flow duration remains in schema 2; the maximum here is an
-explicitly proposed summary and does not claim that summed entry counters are
-unique end-to-end traffic. Active graph aggregates complete switch snapshots
-only; no graph point claims a complete network count if any switch is missing.
+| Columns | Meaning / units |
+|---|---|
+| window_start_mono_s, window_end_mono_s, elapsed_s | Request-collection window and actual elapsed seconds; distinct from inter-sample delta_elapsed_s |
+| sample_status | COMPLETE, INCOMPLETE or DISCONNECTED |
+| flow_status, port_status | COMPLETE, MISSING_OR_PARTIAL, DISCONNECTED or INVALID |
+| packet_count, byte_count | Sum of current non-table-miss flow entry cumulative counters; empty for unavailable/unsupported snapshot |
+| flow_duration_s_max | Maximum duration among current non-table-miss entries in seconds; empty when no such entries |
+| active_flows | Switch-local non-table-miss entry count, empty if flow reply incomplete |
+| host_ingress_volume_bytes | Sum of valid required host-facing RX byte deltas; empty unless all required ports are comparable |
+| host_ingress_mbps | Sum(delta_rx_bytes*8/delta_elapsed_s/1e6) over required host-facing ports |
+| volume_status | VALID or FIRST_RESET_OR_MISSING; separates first/reset/missing from real zero |
 
-IDS rate windows additionally use source_ip, protected_dst_ip, new_flow_count
-(integer), rate_new_flows_per_s (float) and threshold_new_flows_per_s (float).
-They share run/interval/time conventions but are source scoped, not three separate
-per-switch detection decisions. Monitoring poll interval and IDS rate interval are
-separate configurable durations; one scheduler coordinates their due times.
+Unique row: run_id/interval_id/switch_id; always includes configured s1-s3 even
+when disconnected. Active graph sums actual switch-local entries only with three
+COMPLETE interval rows, never a reduced connected roster or unique TCP-flow claim.
+Traffic graph retains separate switch host-ingress series; it excludes inter-switch
+links and does not claim unique end-to-end payload. Missing values break lines.
+Graph filenames are active_flows.svg and traffic_volume.svg. Generation reads
+existing CSV and refuses absent/mixed runs without explicit selection. Unit
+fixtures/visual checks use temporary directories and are removed, not evidence.
+
+IDS rate-window schemas remain future Task 4 proposals; no source rate/threshold,
+security event, mitigation or performance measurement is produced in Phase 3.
 
 ### 5. Security events
 

@@ -2,7 +2,7 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 0 completed. Phases 1-2 local implementation completed;
+**CURRENT STATUS: Phase 0 completed. Phases 1-3 local implementation completed;
 Ubuntu integration pending.**
 
 **CURRENT ENVIRONMENT: Windows local development only.**
@@ -10,11 +10,12 @@ Ubuntu integration pending.**
 config.py/topology.py implement Task 1; policy.py/controller.py implement Task 2
 IPv4 policies and the Ryu OpenFlow 1.3 learning switch. Config, topology and policy
 import without network libraries. The real controller requires Ryu; Windows tests
-load it using test-only API/parsed-header stubs. All 93 local standard-library
-tests pass. Task 3-5 modules remain docstring-only skeletons.
+load it using test-only API/parsed-header stubs. Task 3 traffic/server/monitoring
+uses the standard library and namespace adapters. All 152 local tests pass.
+Task 4 flow_tracker and Task 5 experiment remain docstring-only skeletons.
 Not yet completed: actual Mininet deployment, Ryu runtime validation,
 OpenFlow integration, real IDS experiments and performance measurements. No real
-network functionality has passed testing. Phase 3 requires explicit user approval.
+network functionality has passed testing. Phase 4 requires explicit user approval.
 
 ## Purpose and authoritative specification
 
@@ -60,22 +61,22 @@ Task 2 replaces it with the team's policy controller.
 
 Target stack: Python 3, Mininet Python API, Ryu, Open vSwitch, OpenFlow 1.3, and
 packages already available in the module-provided Ubuntu VM (pp.6-8). Prefer the
-standard library. A plotting tool must be selected from the VM's existing tools;
+standard library. Task 3 generates SVG with the standard library;
 no additional third-party package is assumed or authorized.
 
 | Required module | Planned responsibility |
 |---|---|
 | `topology.py` | Implemented/local fake tests: Task 1 network construction, separate start/stop, lazy CLI; Ubuntu pending |
-| `controller.py` | Implemented/local stub tests: Task 2 Ryu events, per-switch learning/movement, IPv4 policy, Flow_Mod/Packet_Out; Task 4 IDS/mitigation/recovery deferred |
-| `traffic_generator.py` | Task 3 ICMP, normal TCP, configurable high-rate h8 to h7 attempts |
-| `monitoring.py` | Task 3 flow/port statistics, CSV, two labeled time-series graphs |
+| `controller.py` | Task 2 behavior plus one cooperative Task 3 stats poller and reply handlers; local stub tests only; IDS deferred |
+| `traffic_generator.py` | Implemented ICMP, persistent TCP, configurable distinct-port h8-to-h7 attempts; namespace workers |
+| `monitoring.py` | Implemented multipart flow/port collection, reset-aware counters, CSV and offline labeled SVGs |
 | `experiment.py` | Task 5 integration, functional checks, five independent runs and averages |
 
 Auxiliary modules are engineering organization: `config.py` implements frozen
-Task 1 dataclasses, NETWORK_CONFIG/validation and Task 2 rule settings;
+Task 1 dataclasses, NETWORK_CONFIG/validation, Task 2 settings and Task 3 defaults;
 `policy.py` implements pure PolicyAction/PolicyDecision/check_policy; `flow_tracker.py`
 will own directional five-tuples, deduplication, and rate windows; `tcp_server.py`
-will host the h7 TCP service; `__init__.py` enables package organization. All additional
+implements the h7 TCP service; `__init__.py` enables package organization. All additional
 submitted files must be described in the final report (p.6).
 
 Task 5 p.5 names `experiment.py`; the submission list p.6 names `Experiment.py`.
@@ -106,6 +107,9 @@ CSI201_CW2/
 |   |-- test_config.py
 |   |-- test_policy.py
 |   |-- test_controller.py
+|   |-- test_traffic_generator.py
+|   |-- test_tcp_server.py
+|   |-- test_monitoring.py
 |   `-- test_topology_config.py
 |-- docs/
 |   |-- reference/Coursework_II.pdf
@@ -130,7 +134,7 @@ evidence needed to execute and assess the coursework.
 | 0 | Initialization, verified PDF, architecture, interfaces, RTM | Completed; historical audit preserved |
 | 1 | Task 1 configuration and Mininet topology | Locally completed; Ubuntu validation pending |
 | 2 | Task 2 Ryu learning and enterprise policies | Locally completed; Ubuntu validation pending |
-| 3 | Task 3 traffic generation and monitoring | Explicit approval required |
+| 3 | Task 3 traffic generation and monitoring | Locally completed; Ubuntu validation pending |
 | 4 | Task 4 IDS, mitigation, recovery | Explicit approval required |
 | 5 | Task 5 integration and five-run evaluation | Explicit approval required |
 | 6 | Complete local code review and validation | Explicit approval required |
@@ -140,12 +144,13 @@ the full requirements traceability matrix (RTM), submission rules, and unresolve
 issues. See [architecture.md](docs/architecture.md) for design/risk decisions and
 [interface-contracts.md](docs/interface-contracts.md) for proposed public interfaces
 and schemas. config/topology/policy/Task 2 controller contracts are implemented;
-Task 3-5 APIs remain designs.
+Task 3 APIs are implemented as documented; Task 4-5 APIs remain designs.
 
-Windows checks use compileall and standard-library unittest. The current 93 tests
+Windows checks use compileall and standard-library unittest. The current 152 tests
 cover independently transcribed source values, invalid configuration, dependency
 injection, API arguments, inventory/failure cleanup, pure policies and controller
-matching/buffers/MAC/disconnection behavior. Tracking/aggregation/timing remain deferred. Adapter fakes cannot
+matching/buffers/MAC/disconnection behavior, traffic/server lifecycle and monitoring.
+Tracking/IDS/performance timing remain deferred. Adapter fakes cannot
 prove actual OpenFlow behavior.
 
 ```powershell
@@ -195,6 +200,84 @@ ingress, EtherType, MACs, both IPv4 addresses, IP protocol and both TCP ports;
 ARP/other protocols cannot install a broad IPv4/TCP bypass. Packet_Out handles
 unknown/group destinations and buffered/unbuffered packets without duplicates.
 No monitoring, IDS or automatic mitigation is implemented in this phase.
+
+The preceding paragraph records the Phase 2 boundary. Phase 3 now adds the
+following traffic/server/monitoring functionality, with Ubuntu execution pending.
+
+## Task 3 usage and monitoring outputs
+
+These are **future course-VM commands, not executed here**. Inventory the supplied
+Python/Ryu/Mininet/OVS and existing Linux ping first; do not install packages.
+Start the team controller at the configured port and the topology from repository
+root as described above. In the resulting Mininet CLI, use the Python APIs so
+Host.popen owns each namespace process:
+
+```text
+mininet> px from Codes.tcp_server import start_server, stop_server
+mininet> px service = start_server(net.get('h7'), port=5001)
+mininet> px from Codes.traffic_generator import run_icmp, run_tcp, run_high_rate_tcp
+mininet> py run_icmp(net.get('h1'), 'h2', packet_rate_pps=10, duration_s=10, count=100)
+mininet> py run_tcp(net.get('h1'), packet_rate_pps=10, duration_s=10, port=5001, payload_size=128)
+mininet> py run_high_rate_tcp(net.get('h8'), connection_rate_per_s=50, duration_s=10, port=5001, payload_size=128)
+mininet> py stop_server(service)
+```
+
+The generator CLI is also available **inside the source namespace**. For example,
+in Mininet CLI launched from repository root (quote the host-name option values
+so Mininet's host-name-to-IP substitution does not rewrite them):
+
+```text
+mininet> h1 python3 Codes/traffic_generator.py --mode icmp --source 'h1' --destination 'h2' --rate 10 --duration 10 --count 100
+mininet> h1 python3 Codes/traffic_generator.py --mode tcp --source 'h1' --destination 'h7' --rate 10 --duration 10 --port 5001 --payload-size 128
+mininet> h8 python3 Codes/traffic_generator.py --mode high-rate-tcp --source 'h8' --destination 'h7' --rate 50 --duration 10 --port 5001 --payload-size 128
+```
+
+Rate units: ICMP packets/s; normal TCP requested application messages/s with a
+persistent connection and TCP_NODELAY; high-rate TCP connection attempts/s with
+one unique source port per attempt. TCP wire packet rate cannot be guaranteed
+from send-call pacing and must be measured in Ubuntu (F-07 remains pending).
+Source ports 20000..60999 are used once per high-rate run, even on failure; planned
+attempts exceeding the pool fail validation. Actual result JSON distinguishes
+attempts, connected/failed connections, acknowledged messages and errors. Slow
+connects lower achieved rate; no catch-up burst or silent success is reported.
+Server readiness follows actual listen; its per-client threads consume bounded
+newline frames, reply OK, log connections and close owned sockets on shutdown.
+
+Controller monitoring uses one cooperative hub task with a 2 s poll interval and
+1 s reply deadline, both configurable in frozen MonitoringSettings. Required
+s1-s3/host-port rosters come from original config, independently of connections.
+XID/DPID/kind correlate multipart replies; partial/late/missing samples are flagged.
+Task 2 policy/learning/matching and idle5 rules remain in place; no IDS is added.
+
+At runtime only, the single controller writer creates/appends these UTF-8 CSVs
+under Codes/results; no genuine result files have been created locally:
+
+| File | Contents and units |
+|---|---|
+| flow_stats.csv | Run/sample/time/switch, table/priority/cookie/JSON match/role, cumulative packets/bytes, individual duration_s, idle_timeout_s and non-table-miss active_flows |
+| port_stats.csv | All requested port counters including errors/drops, host_facing, duration_s, delta RX/TX bytes, actual delta_elapsed_s and delta_status |
+| monitoring_intervals.csv | Required six monitoring fields plus per-kind completion, cumulative flow sums/max duration, host-ingress byte delta/Mbps and volume status |
+
+First/reset/reconnect/missing samples have empty deltas. Any missing selected host
+port invalidates the whole switch volume. Flow sums are cumulative-entry snapshots,
+not instantaneous unique traffic. Host-ingress Mbps sums RX-byte deltas over
+selected host ports using actual sample separation; switches remain separate
+series. Active count excludes known table-miss and sums all three switch-local
+counts only for complete required-roster intervals. These counts include policy
+DROP entries and are not distinct new TCP connections. Exact schemas/defaults
+are in [interface-contracts.md](docs/interface-contracts.md).
+
+After genuine collection, generate the two labeled standard-library SVGs offline:
+
+```bash
+python3 -m Codes.monitoring --results Codes/results --run-id ACTUAL_RUN_ID
+```
+
+Use the run_id from the collected CSV. With one run only, --run-id may be omitted.
+active_flows.svg plots complete network entry counts; traffic_volume.svg plots
+separate switch host-ingress Mbps. Gaps break lines and real zero stays zero.
+No graph uses fake fallback data. Test CSV/SVG fixtures and their rendered visual
+review were temporary and removed. See [Phase 3 validation](docs/local-validation-log.md#m-phase-3-local-validation).
 
 Future approved Ubuntu validation must use the course VM. First inventory its
 Python/Ryu/Mininet/OVS and plotting tools without installing packages. Then capture

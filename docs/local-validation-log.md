@@ -1,8 +1,9 @@
-# Local validation log - Phases 0, 1 and 2
+# Local validation log - Phases 0, 1, 2 and 3
 
 Sections A-J and the original handoff inventory below are the preserved historical
 Phase 0 record. Phase 1 results are preserved in section K; current Phase 2 results
-are appended in section L. Older skeleton/status/stop instructions describe their
+are preserved in section L; current Phase 3 results are appended in section M.
+Older skeleton/status/stop instructions describe their
 historical boundary rather than the subsequently authorized phase.
 
 Date: **2026-11-23**, user timezone Asia/Shanghai. Scope: Windows local
@@ -358,3 +359,107 @@ test result is fabricated. No package, VM, WSL, Docker or OS setting change.
 Tuple reuse/retention, mitigation state/error/idempotency, effective-block
 observation ownership/timing and required-roster statistics remain later-phase
 audit work. **Stop after Phase 2 commit/push; do not start Tasks 3, 4 or 5.**
+
+## M. Phase 3 local validation
+
+Date: **2026-11-23**, Asia/Shanghai. User explicitly authorized Task 3 traffic,
+TCP server, monitoring, required controller/config integration, local tests/docs,
+the named commit and push. No Task 4/5 approval is inferred. This section is sealed
+before commit; final hash/push outcome are reported in the session handoff.
+
+### Preflight and source/API review
+
+Before edits the tree was clean, branch main, correct origin
+https://github.com/userzsy/CSI201_CW2.git; HEAD, origin/main and remote main all
+matched Phase 2 `3fbbdc95efddbc2cdb3ccc2bc2492d1112771121`. Fresh baseline:
+**93 tests passed**, 0.489 seconds. Existing source, tests, rules, docs, historical
+audit and relevant PDF pp.3-4/8 were inspected. PDF p.4 was rendered in memory for
+visual review. One initial text-extraction print hit the Windows GBK console's
+Unicode limitation; re-running with process-local PYTHONIOENCODING=utf-8 succeeded.
+No source content or global setting was changed to work around encoding.
+
+Primary API design review used
+[Ryu OpenFlow 1.3 messages](https://ryu.readthedocs.io/en/latest/ofproto_v1_3_ref.html),
+[Ryu app lifecycle source](https://github.com/faucetsdn/ryu/blob/master/ryu/base/app_manager.py),
+[upstream monitoring example](https://github.com/faucetsdn/ryu/blob/master/ryu/app/simple_monitor_13.py),
+[Mininet Host.popen source](https://github.com/mininet/mininet/blob/master/mininet/node.py)
+and [Mininet CLI source](https://github.com/mininet/mininet/blob/master/mininet/cli.py).
+This review supports API choices, not proof of compatibility with uninspected VM
+versions. No Ryu/Mininet/OVS package, plotting library or VM was installed.
+
+### Local execution and evidence boundary
+
+Existing bundled Python **3.12.14** from section K was used; its directory is
+prepended to PATH only within the final command process. Canonical checks:
+
+```powershell
+python --version
+python -m compileall -q Codes tests
+python -m unittest discover -s tests -v
+```
+
+Current full suite: **152 tests**, including all original 93 and 59 Phase 3 tests:
+15 traffic, 12 TCP server, 25 monitoring and 7 controller-monitoring integration.
+Intermediate full runs passed at 120, 148 and 152 methods; no failure is hidden.
+Final canonical run: compileall **exit 0**; verbose unittest **exit 0**, all
+**152 passed, 0 failures, 0 errors, 0 skips**, **0.810 seconds**. Package and
+direct-file --help succeeded for all three new modules; local Markdown links and
+anchors resolve. Codes/results contains only .gitkeep and no visual fixture remains.
+Socket/listener/datapath/packet boundaries use test doubles, and pacing tests use
+injected clocks; no actual network socket, ping, Mininet startup or wire OpenFlow request ran.
+Fresh import/CLI-help subprocesses execute no network operations.
+
+| Check ID | Executed check | Result / limit |
+|---|---|---|
+| P3-TRAFFIC | Validation, Host argv, ICMP interval/deadline/count/summary, persistent TCP, unique source ports, budget/failures/response errors and bounded cleanup | 15 tests pass with fake Host/socket/ping/clock; requested vs achieved units kept distinct; no wire-rate claim |
+| P3-SERVER | Start/stop, readiness/error paths, partial/coalesced frames, sequential and concurrent clients, idle/disconnect/errors, frame limits and cleanup | 12 tests pass with memory sockets/listeners; test threads do not accept real clients |
+| P3-MONITOR | Required roster/ports, fields/sums/max duration, table-miss, XID/kind/DPID multipart, late/partial/missing/reset/unsupported/gap cases | 25 tests pass; separate flow/port status and missing-switch rows prevent reduced-roster completeness |
+| P3-CONTROLLER | Two requests per s1-s3, assigned XIDs, reply adapters, stale connection filtering, disconnect, one hub task, deadline/period scheduling and write/send errors | 7 tests pass using Ryu API stubs; no actual codec, event loop or switch processing proof |
+| P3-CSV | Independent source-required-column oracle; exact UTF-8 headers, append-once header, optional blanks, timezone, invalid schema/partial tail rejection | All output fixtures in temporary directories; no results CSV staged or kept |
+| P3-GRAPH | Two SVGs from temporary CSV; complete-network sum, separate host-ingress Mbps, gaps, run selection, labels/escaping/scaling | XML/numeric assertions pass; both rendered with bundled conventional SVG renderer and visually reviewed; fixtures removed |
+| P3-STATIC | AST/docs/types/global names/dependencies/duplicates | 227 class/function definitions across nine Python files have Chinese docstrings; 197 function return annotations; referenced globals resolve using isolated test Ryu surface |
+| P3-REGRESSION | Unchanged Phase 1 config executable AST and Phase 2 packet_in/_add_flow/_learn_mac/_forwarding_match AST | PASS; existing 93 tests retained; test_controller.py extends only test API stubs, no old test assertion removed |
+| P3-RTM | Compare against Phase 2 matrix | 94 IDs retained; only 14 Task 3 rows changed; original requirement/page/component cells and all other rows unchanged; no Task 3 VERIFIED |
+| P3-PROTECTED | Topology, policy, prior config/policy/topology tests, PDF and original audit | Unchanged; PDF SHA256 D0D4A11F04DB0F58383AC24FF52AF58B3DC6B4262EDCCFADC7A4DB8B75D6C941; audit CE21B4481A6766D5188FB40737A83B4C55CA9A85F0958021E45C1C444A733747 |
+
+The graph visual check caught an initial axis floor of 1 Mbps, which flattened
+small values. It was corrected to scale to the actual nonzero maximum, rerendered
+and independently asserted in tests. Temporary CSV/SVGs and rendered image bytes
+were used solely for unit/visual QA and removed, never coursework evidence.
+
+### Decisions, files and Ubuntu work
+
+Defaults are documented uncalibrated engineering choices: ICMP/TCP requested
+message pps10, connection attempts50/s, duration10 s, payload128 bytes, port5001,
+source-port pool20000..60999, socket timeout1 s, shutdown grace3 s, frame limit65536
+bytes, poll2 s/reply deadline1 s. These are not source-prescribed or measured.
+Normal TCP uses one connection; high-rate creates distinct tuples and records
+failed binds/connects without reuse or catch-up bursts. Server framing is one
+newline-terminated payload and OK response, preserving concurrent client streams.
+
+Raw flow/port counters remain cumulative. Flow summaries sum non-table-miss entry
+counts and take maximum duration; they are not instantaneous network volume.
+Host-ingress volume uses only comparable adjacent port RX byte deltas, actual
+reply-time separation and all required host-facing ports. First/reset/missing
+samples are blank gaps, true zero stays zero. Mbps series stay switch-local.
+Active graph sums actual entries only with a complete s1-s3 required roster.
+F-06's roster/missing-port contract is resolved locally, while real collection
+remains pending. F-07 actual TCP wire packet pps remains pending; application
+message pacing/TCP_NODELAY is not a substitute for measuring segmentation/ACKs/
+retransmits. The remaining tracker, mitigation and effective-block major audit
+findings stay outside Phase 3; no detection, DROP recovery or Task 5 is implemented.
+
+Modified: AGENTS.md; Codes/config.py, controller.py, traffic_generator.py,
+tcp_server.py, monitoring.py; tests/test_controller.py; README.md;
+docs/architecture.md, interface-contracts.md, implementation-plan.md and this log.
+Created: tests/test_traffic_generator.py, test_tcp_server.py, test_monitoring.py.
+No CSV, SVG, screenshot, cache, credential or unrelated file belongs in the commit.
+
+Pending in the supplied Ubuntu VM: version/tool inventory; native Ryu startup/
+cooperative lifecycle and serialization; actual s1-s3 multipart/port/flow replies;
+namespace/IP/readiness and cleanup; three genuine traffic scenarios; measured
+packet/connection rate and distinct tuples including failures; concurrent server
+behavior; CSV provenance, resets/reconnects and real-data graphs; Task 2 policy/
+idle5/table-miss regression and runtime evidence. No real traffic or statistics
+were generated locally, and no runtime functionality is marked VERIFIED.
+**Stop after Phase 3 commit/push; wait for the next instruction before Task 4/5.**

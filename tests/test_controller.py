@@ -22,6 +22,7 @@ OFP = SimpleNamespace(
     OFP_VERSION=4, OFPFC_ADD=0, OFPFC_DELETE=3, OFPIT_APPLY_ACTIONS=4,
     OFP_NO_BUFFER=0xFFFFFFFF, OFPP_CONTROLLER=0xFFFFFFFD, OFPP_FLOOD=0xFFFFFFFB,
     OFPP_ANY=0xFFFFFFFF, OFPG_ANY=0xFFFFFFFF, OFPCML_NO_BUFFER=0xFFFF,
+    OFPMPF_REPLY_MORE=1,
 )
 
 
@@ -70,6 +71,12 @@ class FakeRyuApp:
         """接收框架参数并建立标准库 logger；返回 None，无网络副作用。"""
         self.logger = logging.getLogger("netguardian.controller.test")
 
+    def start(self) -> None:
+        """Phase 3 生命周期替身；不启动真实 Ryu event loop。"""
+
+    def stop(self) -> None:
+        """Phase 3 停止替身；无真实 greenlet。"""
+
 
 def _event_decorator(event: type, dispatchers: Any) -> Callable:
     """记录 handler 声明供测试核对；不模拟真实 Ryu 事件分发。"""
@@ -87,7 +94,7 @@ def _load_controller() -> ModuleType:
         "ryu.controller.ofp_event", "ryu.controller.handler", "ryu.lib", "ryu.lib.packet",
         "ryu.lib.packet.ethernet", "ryu.lib.packet.ipv4", "ryu.lib.packet.tcp",
         "ryu.lib.packet.packet", "ryu.lib.packet.ether_types", "ryu.lib.packet.in_proto",
-        "ryu.ofproto", "ryu.ofproto.ofproto_v1_3",
+        "ryu.ofproto", "ryu.ofproto.ofproto_v1_3", "ryu.lib.hub",
     )
     modules = {name: ModuleType(name) for name in names}
     for name, module in modules.items():
@@ -96,7 +103,8 @@ def _load_controller() -> ModuleType:
             setattr(modules[parent], attribute, module)
     modules["ryu.base.app_manager"].RyuApp = FakeRyuApp
     events = modules["ryu.controller.ofp_event"]
-    for name in ("EventOFPSwitchFeatures", "EventOFPStateChange", "EventOFPPacketIn"):
+    for name in ("EventOFPSwitchFeatures", "EventOFPStateChange", "EventOFPPacketIn",
+                 "EventOFPFlowStatsReply", "EventOFPPortStatsReply"):
         setattr(events, name, type(name, (), {}))
     handler = modules["ryu.controller.handler"]
     handler.CONFIG_DISPATCHER, handler.MAIN_DISPATCHER, handler.DEAD_DISPATCHER = "config", "main", "dead"
@@ -109,6 +117,10 @@ def _load_controller() -> ModuleType:
     modules["ryu.lib.packet.in_proto"].IPPROTO_TCP = 6
     modules["ryu.lib.packet.packet"].Packet = Mock(side_effect=AssertionError("must inject parsed headers"))
     modules["ryu.ofproto.ofproto_v1_3"].OFP_VERSION = OFP.OFP_VERSION
+    modules["ryu.lib.hub"].spawn = Mock()
+    modules["ryu.lib.hub"].sleep = Mock()
+    modules["ryu.lib.hub"].kill = Mock()
+    modules["ryu.lib.hub"].joinall = Mock()
     spec = importlib.util.spec_from_file_location(
         "Codes._controller_contract_test", Path(__file__).resolve().parents[1] / "Codes/controller.py",
     )
@@ -141,6 +153,14 @@ class FakeParser:
         """返回 Packet_Out 参数记录；不创建 socket 或向主机发包。"""
         return SimpleNamespace(kind="packet_out", **fields)
 
+    def OFPFlowStatsRequest(self, datapath: Any) -> SimpleNamespace:
+        """Phase 3 flow request 参数记录，不发送 OpenFlow 字节。"""
+        return SimpleNamespace(kind="flow_request", datapath=datapath)
+
+    def OFPPortStatsRequest(self, datapath: Any, flags: int, port_no: int) -> SimpleNamespace:
+        """Phase 3 port request 参数记录，不查询交换机。"""
+        return SimpleNamespace(kind="port_request", datapath=datapath, flags=flags, port_no=port_no)
+
 
 class FakeDatapath:
     """DPID、协议常量、parser 与 sent 消息列表组成的 API 替身。"""
@@ -150,6 +170,12 @@ class FakeDatapath:
         self.id = dpid
         self.ofproto, self.ofproto_parser = OFP, FakeParser()
         self.sent = []
+        self.xid = 0
+
+    def set_xid(self, message: Any) -> None:
+        """Phase 3 分配递增测试 XID；不模拟线协议。"""
+        self.xid += 1
+        message.xid = self.xid
 
     def send_msg(self, message: Any) -> None:
         """把消息追加到 sent，返回 None；不实现真实网络发送。"""

@@ -3,11 +3,11 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 2 only**, explicitly approved on 2026-11-23.
-Implement Task 2 policy/controller and local tests; preserve Phase 1 network data
-and topology interfaces. Task 3-5 modules remain skeletons. The current instruction
-authorizes the Phase 2 commit and push to origin/main after successful local checks.
-Phase 3 and all later phases
+Current authorized scope: **Phase 3 only**, explicitly approved on 2026-11-23.
+Implement Task 3 traffic/server/monitoring, required controller/config additions
+and local tests; preserve Phase 1-2 functionality. IDS/mitigation and Task 5 remain
+unimplemented. The current instruction authorizes the Phase 3 commit and push
+to origin/main after successful local checks. Phase 4 and all later phases
 require review and explicit user approval before starting.
 Never infer approval for the next phase from completion of the current one.
 

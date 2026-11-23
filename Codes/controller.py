@@ -1,26 +1,31 @@
 """Task 2 的 Ryu OpenFlow 1.3 学习交换机和 IPv4 策略适配层。
 
 依赖课程环境的真实 Ryu，使用 config.py 的常量和 policy.py 的纯策略；Windows
-测试只在测试上下文注入 Ryu API 替身。本模块不提供假 Ryu 回退，不实现 Task 3-5。
+测试只在测试上下文注入 Ryu API 替身。本模块不提供假 Ryu 回退，不实现 IDS/Task 5。
 依据 PDF p.3 Task 2；完整 TCP 匹配是为未来 Task 4 保留观察能力的工程选择。
 """
 
 from datetime import datetime, timezone
+from pathlib import Path
+import time
 from typing import Any, Dict, List, Optional
 
 from ryu.base import app_manager
 from ryu.controller import ofp_event
 from ryu.controller.handler import CONFIG_DISPATCHER, DEAD_DISPATCHER, MAIN_DISPATCHER, set_ev_cls
 from ryu.lib.packet import ether_types, ethernet, in_proto, ipv4, packet, tcp
+from ryu.lib import hub
 from ryu.ofproto import ofproto_v1_3
 
 if __package__:
     from . import config
     from .policy import PolicyAction, check_policy
+    from .monitoring import Monitor, record_csv
 else:
     # ryu-manager 从 Codes 目录按文件加载时，仍使用同目录配置而不改系统路径。
     import config
     from policy import PolicyAction, check_policy
+    from monitoring import Monitor, record_csv
 
 
 def _timestamp() -> str:
@@ -33,7 +38,7 @@ class NetGuardianController(app_manager.RyuApp):
 
     datapaths 保存当前连接对象，防止旧连接的迟到事件清除新连接状态；
     mac_to_port[dpid][mac] 保存入口端口，不在不同交换机之间共享学习结果。
-    策略仅查询 policy.py；统计、IDS 和自动缓解留待后续阶段。
+    策略仅查询 policy.py；统计委托 monitoring.py，IDS 和自动缓解留待后续阶段。
     """
 
     OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
@@ -41,11 +46,89 @@ class NetGuardianController(app_manager.RyuApp):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """初始化应用状态；参数转交 RyuApp，返回 None，框架异常原样传播。
 
-        副作用仅为建立内存表，不启动 Mininet、轮询任务或额外网络连接。
+        副作用仅为建立内存表；轮询由框架 start 启动，不在构造时创建文件或网络。
         """
         super().__init__(*args, **kwargs)
         self.datapaths: Dict[int, Any] = {}
         self.mac_to_port: Dict[int, Dict[str, int]] = {}
+        self.monitoring = Monitor()
+        self._monitor_running = False
+        self._monitor_thread = None
+
+    def start(self) -> Any:
+        """Ryu 生命周期启动唯一 hub 轮询协程；返回框架结果，无每交换机独立线程。"""
+        if self._monitor_running:
+            return None
+        result = super().start()
+        if not self._monitor_running:
+            self._monitor_running = True
+            self._monitor_thread = hub.spawn(self._monitor_loop)
+        return result
+
+    def stop(self) -> None:
+        """停止并等待唯一轮询协程，再交回 Ryu；未完成分片不作为完整采样导出。"""
+        self._monitor_running = False
+        if self._monitor_thread is not None:
+            hub.kill(self._monitor_thread)
+            hub.joinall([self._monitor_thread])
+            self._monitor_thread = None
+        super().stop()
+
+    def _request_statistics(self) -> None:
+        """为完整配置 roster 开始一个周期，仅向在线 datapath 发送 flow/port 请求。
+
+        set_xid/register 在 send_msg 前执行；发送失败保留缺失状态而不伪造空回复。
+        """
+        self.monitoring.begin_interval(self.datapaths)
+        for dpid in self.monitoring.required:
+            datapath = self.datapaths.get(dpid)
+            if datapath is None:
+                continue
+            parser = datapath.ofproto_parser
+            for kind in ("flow", "port"):
+                try:
+                    request = (parser.OFPFlowStatsRequest(datapath) if kind == "flow" else
+                               parser.OFPPortStatsRequest(datapath, 0, datapath.ofproto.OFPP_ANY))
+                    datapath.set_xid(request)
+                    self.monitoring.register_request(dpid, kind, request.xid)
+                    datapath.send_msg(request)
+                except Exception:
+                    self.logger.exception("stats_request_failed dpid=%016x kind=%s", dpid, kind)
+
+    def _monitor_loop(self) -> None:
+        """一个 hub 协程协调 polling/deadline；事件 handler 不等待、写盘或生成图表。
+
+        CSV 仅在此协程写入，磁盘错误记日志并停止采集，避免把失败输出当成功；
+        图表由显式离线 CLI 生成，不占用控制器循环。实际高负载延迟须 Ubuntu 测量。
+        """
+        try:
+            while self._monitor_running:
+                started = time.monotonic()
+                self._request_statistics()
+                hub.sleep(self.monitoring.settings.reply_timeout_s)
+                snapshots = self.monitoring.finalize()
+                record_csv(Path(__file__).resolve().parent / self.monitoring.settings.results_directory, snapshots)
+                hub.sleep(max(0.0, self.monitoring.settings.poll_interval_s - (time.monotonic() - started)))
+        except Exception:
+            self._monitor_running = False
+            self.logger.exception("monitoring_stopped_after_error")
+
+    def _statistics_reply(self, event: Any, kind: str) -> None:
+        """只接受当前连接的 multipart 回复，委托收集器；不在事件 handler 写 CSV。"""
+        msg = event.msg
+        if self.datapaths.get(msg.datapath.id) is msg.datapath:
+            self.monitoring.receive(msg.datapath.id, kind, msg.xid, msg.body,
+                                    bool(msg.flags & msg.datapath.ofproto.OFPMPF_REPLY_MORE))
+
+    @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
+    def flow_stats_reply_handler(self, event: Any) -> None:
+        """Flow Statistics Reply 入口（T3-06）；关联 XID，最后一片前不完成 snapshot。"""
+        self._statistics_reply(event, "flow")
+
+    @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
+    def port_stats_reply_handler(self, event: Any) -> None:
+        """Port Statistics Reply 入口（T3-07）；原始累积 counter 委托模块计算增量。"""
+        self._statistics_reply(event, "port")
 
     @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
     def switch_features_handler(self, event: Any) -> None:
@@ -55,6 +138,8 @@ class NetGuardianController(app_manager.RyuApp):
         异常: Ryu 构造/发送错误向框架传播；副作用: 清空此 DPID 的旧学习表并发送规则。
         """
         datapath = event.msg.datapath
+        if self.datapaths.get(datapath.id) is not None:
+            self.monitoring.disconnect(datapath.id)
         self.datapaths[datapath.id] = datapath
         self.mac_to_port[datapath.id] = {}
         parser, ofp = datapath.ofproto_parser, datapath.ofproto
@@ -75,10 +160,12 @@ class NetGuardianController(app_manager.RyuApp):
         datapath = event.datapath
         if event.state == MAIN_DISPATCHER:
             if self.datapaths.get(datapath.id) is not datapath:
+                self.monitoring.disconnect(datapath.id)
                 self.datapaths[datapath.id] = datapath
                 self.mac_to_port[datapath.id] = {}
             self.logger.info("switch_connected timestamp=%s dpid=%016x", _timestamp(), datapath.id)
         elif event.state == DEAD_DISPATCHER and self.datapaths.get(datapath.id) is datapath:
+            self.monitoring.disconnect(datapath.id)
             del self.datapaths[datapath.id]
             self.mac_to_port.pop(datapath.id, None)
             self.logger.info("switch_disconnected timestamp=%s dpid=%016x", _timestamp(), datapath.id)

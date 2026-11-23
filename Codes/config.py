@@ -2,7 +2,8 @@
 
 仅依赖 dataclasses、ipaddress 等 Python 标准库，可在 Windows 独立验证。
 主机取自 PDF p.1 Table 1，连线与控制器取自 p.2 Fig.1；Task 2 仅追加主机身份策略、
-流表优先级和超时，不改变 Phase 1 配置，不定义流量、IDS 或性能参数。
+流表优先级和超时；Task 3 追加流量/服务器/监控设置。不改变 Phase 1 配置，
+不定义 IDS 或性能实验参数。
 测试使用独立转录的原文数据核对本模块，避免自证。
 """
 
@@ -241,3 +242,51 @@ FORWARDING_COOKIE = 1
 POLICY_DROP_COOKIE = 2
 COOKIE_EXACT_MASK = 0xFFFFFFFFFFFFFFFF
 FLOW_TABLE_ID = 0
+
+
+@dataclass(frozen=True)
+class TrafficSettings:
+    """Task 3 建议默认值，非 PDF 测量值；pps 与 connections/s 分开命名。"""
+
+    packet_rate_pps: float = 10.0
+    connection_rate_per_s: float = 50.0
+    duration_s: float = 10.0
+    payload_size: int = 128
+    first_source_port: int = 20000
+    last_source_port: int = 60999
+    python_command: str = "python3"
+
+
+@dataclass(frozen=True)
+class ServerSettings:
+    """h7 的标准库 TCP 服务参数；行分帧保证一次应用消息对应一次响应。"""
+
+    port: int = 5001
+    socket_timeout_s: float = 1.0
+    shutdown_timeout_s: float = 3.0
+    max_payload_size: int = 65536
+    response: bytes = b"OK\n"
+
+
+@dataclass(frozen=True)
+class MonitoringSettings:
+    """轮询/截止时间和输出名是工程选择；Task 3 不定义 IDS 阈值。"""
+
+    poll_interval_s: float = 2.0
+    reply_timeout_s: float = 1.0
+    results_directory: str = "results"
+    active_graph: str = "active_flows.svg"
+    traffic_graph: str = "traffic_volume.svg"
+
+
+TRAFFIC_SETTINGS = TrafficSettings()
+SERVER_SETTINGS = ServerSettings()
+MONITORING_SETTINGS = MonitoringSettings()
+
+
+def host_ip(name: str) -> str:
+    """由集中配置返回主机裸 IPv4；未知名称抛 ValueError，无网络或文件副作用。"""
+    for host in NETWORK_CONFIG.hosts:
+        if host.name == name:
+            return str(IPv4Interface(host.ip).ip)
+    raise ValueError(f"未知主机: {name}")

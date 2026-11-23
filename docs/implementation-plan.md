@@ -1,8 +1,8 @@
 # Implementation plan and requirements traceability
 
-Current authorized scope is **Phase 2 only**. Phases 1-2 network construction,
-policy and controller logic are implemented and locally tested, with real Ubuntu
-validation pending. Tasks 3-5 remain unimplemented. This document does not authorize
+Current authorized scope is **Phase 3 only**. Phases 1-3 network construction,
+policy/controller, traffic/server and monitoring are implemented and locally tested,
+with real Ubuntu validation pending. Tasks 4-5 remain unimplemented. This document does not authorize
 later phases. Review the completed phase, its evidence and
 remaining limitations, then obtain explicit user approval before each new phase.
 
@@ -84,10 +84,16 @@ Ryu API/parsed-header stubs are confined to tests, not production fallbacks.
 
 ## Phase 3 - Task 3 traffic generation and monitoring
 
+**Status: implemented and locally tested; Ubuntu validation pending.** Original
+93 Phase 1-2 tests remain passing. Three new test modules cover traffic/server/
+monitoring; test_controller.py only extends its fake API surface for stats/hub.
+Task 3 defaults and actual APIs replace the earlier proposals in the interface
+contract; the original historical audit and prior phase records are unchanged.
+
 - **Objectives:** ICMP, normal TCP, controlled high-rate h8 TCP; all-switch flow and port statistics, CSV and labeled graphs.
 - **Files:** Codes/traffic_generator.py, tcp_server.py, monitoring.py, controller.py statistics adapters, config.py; focused tests; genuine later Codes/results outputs.
 - **Scope:** host-namespace server/process lifecycle; bounded traffic rate/duration/target/port; distinguish packet rate and distinct connection-attempt rate; polling/replies with completed multipart samples, required monitoring fields, counter reset handling, two graphs from real samples only.
-- **Dependencies:** explicit approval, functioning Phase 2 design; resolve C-10/C-12/C-13 and inventory existing VM plotting/generation tools before choosing an adapter. No third-party installation.
+- **Dependencies:** explicitly approved Phase 3; Phase 2 baseline pushed/clean. F-06 required-roster/missing-port contract resolved locally; C-10/C-12 implemented via one scheduler and host-ingress deltas. Stdlib SVG needs no plotting install. C-13/F-07 requested-vs-wire packet-rate realization still needs actual VM verification.
 - **Acceptance:** local interfaces/aggregation correct; all six mandatory monitoring fields represented with units; flow/port scope documented; incomplete samples labeled; graph axes/units defined. Full task acceptance requires the three scenarios, flow/port evidence, CSV and both labeled graphs.
 - **Deliverables:** generation/server/monitoring modules and tests; actual CSV/graphs later; report discussion of normal vs high-rate behavior when measurements exist.
 - **Local tests:** validate parameters and pacing calculations using controlled time, bounded child cleanup, schema/CSV roundtrip, per-switch multipart completion, counter resets and byte deltas, table-miss exclusion and host-port volume scope. Use in-memory fixtures, clearly non-experimental.
@@ -141,6 +147,9 @@ have local code/message/log checks; T2-11 through T2-13 still require actual flo
 table/expiry/protocol evidence. No complete Task 1 or Task 2 is VERIFIED. PLANNED
 is only a design mapping; a skeleton satisfies no requirement. Phase 0/1/2 checks have
 separate records in the local log.
+Phase 3 changes only T3 rows from the Phase 2 matrix: T3-01..T3-12 are IMPLEMENTED /
+LOCALLY TESTED / UBUNTU VALIDATION PENDING; T3-13/14 actual evidence/report discussion
+remain pending. No Task 3 runtime requirement is marked VERIFIED.
 Future status vocabulary: NOT STARTED, PLANNED, IMPLEMENTED, LOCALLY TESTED,
 UBUNTU VALIDATION PENDING, VERIFIED. Local tests and Ubuntu evidence remain
 separate even if both are present.
@@ -185,20 +194,20 @@ always means a future real test, not a completed action.
 
 | ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
 |---|---|---|---|---|---|---|
-| T3-01 | traffic_generator.py and monitoring.py | p.3 Task 3 opening | traffic_generator.py; monitoring.py | File/interface review; actual execution later | PLANNED | NOT STARTED |
-| T3-02 | ICMP traffic between selected hosts | p.3 generator item 1 | traffic_generator.py / run_icmp | Actual selected-host ICMP experiment | PLANNED | NOT STARTED |
-| T3-03 | TCP between clients and h7 | p.3 generator item 2 | traffic_generator.py / run_tcp; tcp_server.py | Actual normal TCP experiment | PLANNED | NOT STARTED |
-| T3-04 | Configurable packet transmission rate, duration, destination host, TCP destination port | p.3 generator item 3 | config.py; traffic_generator.py / parameter contracts | Parameter units/pacing checks; actual VM behavior | PLANNED | NOT STARTED |
-| T3-05 | Controlled high-rate TCP h8 to h7 | p.3 generator item 4 | traffic_generator.py / run_high_rate_tcp | Real controlled high-rate experiment | PLANNED | NOT STARTED |
-| T3-06 | Periodic OpenFlow flow stats from all switches | p.3 monitoring item 1 | monitoring.py; controller.py / poll cycle | s1-s3 live request/reply evidence | PLANNED | NOT STARTED |
-| T3-07 | Relevant port statistics | p.3 monitoring item 2 | monitoring.py / port records | Live port stats and normalized counters | PLANNED | NOT STARTED |
-| T3-08 | Per-interval timestamp, switch ID, packet count, byte count, flow duration, active-flow count at minimum | p.4 monitoring item 3 | monitoring.py / flow and interval records | Schema checks plus actual complete interval rows | PLANNED | NOT STARTED |
-| T3-09 | Store collected monitoring statistics as CSV | p.4 monitoring item 4 | monitoring.py / CSV writer | CSV parse/units/header and raw-data provenance | PLANNED | NOT STARTED |
-| T3-10 | At least two labeled network-behavior-over-time graphs | p.4 monitoring item 5 | monitoring.py / generate_graphs | Render actual results; inspect axes/labels | PLANNED | NOT STARTED |
-| T3-11 | Active OpenFlow flows over time graph | p.4 Deliverables | monitoring.py / active-flow graph | Genuine time series; table-miss scope labeled | PLANNED | NOT STARTED |
-| T3-12 | Traffic volume over time graph | p.4 Deliverables | monitoring.py / volume graph | Genuine byte deltas and scope/units labeled | PLANNED | NOT STARTED |
-| T3-13 | Evidence of ICMP, normal TCP, h8 high-rate TCP, flow stats, port stats and CSV | p.4 Deliverables | traffic_generator.py; monitoring.py; future report | Three scenario captures plus generated outputs | PLANNED | NOT STARTED |
-| T3-14 | Brief report discussion of normal vs high-rate differences; no further scenarios required | p.4 closing paragraph | Report/Report_Coursework_II.pdf / Testing and Results | Compare actual measured behavior | PLANNED | NOT STARTED |
+| T3-01 | traffic_generator.py and monitoring.py | p.3 Task 3 opening | traffic_generator.py; monitoring.py | Traffic/server/monitoring APIs and dependency boundaries locally tested; native execution pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-02 | ICMP traffic between selected hosts | p.3 generator item 1 | traffic_generator.py / run_icmp | Host argv/rate/duration/count and actual ping-summary parsing unit checked; real selected-host ICMP pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-03 | TCP between clients and h7 | p.3 generator item 2 | traffic_generator.py / run_tcp; tcp_server.py | Persistent TCP framing/lifecycle and concurrent server tests passed using fakes; actual client-h7 TCP pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-04 | Configurable packet transmission rate, duration, destination host, TCP destination port | p.3 generator item 3 | config.py; traffic_generator.py / parameter contracts | All parameter/namespace/pacing validation locally tested; requested TCP message pps is not verified wire pps | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-05 | Controlled high-rate TCP h8 to h7 | p.3 generator item 4 | traffic_generator.py / run_high_rate_tcp | Distinct source ports, finite budget, controlled attempts and failure cleanup locally tested; real h8-h7 rate pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-06 | Periodic OpenFlow flow stats from all switches | p.3 monitoring item 1 | monitoring.py; controller.py / poll cycle | Single scheduler, s1-s3 roster, XID/multipart/deadline/disconnect tests passed; actual flow replies pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-07 | Relevant port statistics | p.3 monitoring item 2 | monitoring.py / port records | Port field parsing, errors/drops, required host-port roster and reset-aware deltas tested; real port replies pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-08 | Per-interval timestamp, switch ID, packet count, byte count, flow duration, active-flow count at minimum | p.4 monitoring item 3 | monitoring.py / flow and interval records | Independent required-field oracle, cumulative sums/max duration and complete/incomplete snapshots tested; native data pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-09 | Store collected monitoring statistics as CSV | p.4 monitoring item 4 | monitoring.py / CSV writer | UTF-8 schema/append/header/tail checks passed in temporary directories; genuine monitoring CSV pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-10 | At least two labeled network-behavior-over-time graphs | p.4 monitoring item 5 | monitoring.py / generate_graphs | Two stdlib SVGs generated from temporary fixture CSV and rendered for label/layout review; real-result graphs pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-11 | Active OpenFlow flows over time graph | p.4 Deliverables | monitoring.py / active-flow graph | Complete required-roster active sum/table-miss exclusion/gaps locally tested; actual active-entry graph pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-12 | Traffic volume over time graph | p.4 Deliverables | monitoring.py / volume graph | Host-facing RX byte deltas converted to separate switch Mbps series with first/reset/missing gaps; real traffic graph pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T3-13 | Evidence of ICMP, normal TCP, h8 high-rate TCP, flow stats, port stats and CSV | p.4 Deliverables | traffic_generator.py; monitoring.py; future report | No real scenario captures or OpenFlow/CSV evidence collected; supplied Ubuntu execution required | PLANNED | UBUNTU VALIDATION PENDING |
+| T3-14 | Brief report discussion of normal vs high-rate differences; no further scenarios required | p.4 closing paragraph | Report/Report_Coursework_II.pdf / Testing and Results | Report comparison remains pending genuine normal/high-rate observations; no synthetic discussion of measured results | PLANNED | UBUNTU VALIDATION PENDING |
 
 ### Task 4 - Intrusion Detection and Automatic Mitigation
 
