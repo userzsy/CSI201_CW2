@@ -1,0 +1,22 @@
+# Python local artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local editor and operating-system artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Credentials and temporary review outputs
+.env
+tmp/
+
+# Generated experiment artifacts require deliberate review before versioning.
+Codes/results/*
+!Codes/results/.gitkeep

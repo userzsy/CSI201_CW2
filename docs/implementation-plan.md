@@ -1,0 +1,308 @@
+# Implementation plan and requirements traceability
+
+Current scope is **Phase 0 only**. Tasks 1-5 are not implemented. This document
+does not authorize later phases. Review the completed phase, its evidence and
+remaining limitations, then obtain explicit user approval before each new phase.
+
+## Source, requirement classes, and evidence
+
+Authoritative source: [Coursework_II.pdf](reference/Coursework_II.pdf), 11 pages,
+reviewed in full on 2026-11-23. Page numbers below match physical and printed
+pages. **A** = explicit coursework requirement; **B** = engineering proposal;
+**C** = unresolved source/measurement/design issue. RTM rows contain class A only;
+implementation components and test methods in those rows are proposed, not
+additional coursework obligations. Architecture C-01 through C-16 track issues.
+
+The PDF explicitly requires Packet_In processing, dynamic OpenFlow rules, and
+statistics; it does not prescribe method names for Flow_Mod/Packet_Out, the
+deduplication algorithm, CSV schemas, polling interval, detection threshold,
+mitigation duration, or numeric priorities. These are interface/architecture
+decisions. New-flow deduplication follows from counting genuinely new five-tuples,
+but no particular deduplication procedure is specified in the source.
+
+Task 1 has five specific evidence categories and says no additional screenshots
+or connectivity tests are required (p.2). Task 2 needs only one representative
+authorized host, not a separate screenshot for every allowed host (p.3).
+Task 3 needs exactly the stated scenarios; the PDF says no additional traffic
+scenarios are required (p.4). Functional integration is demonstrated once; only
+quantitative evaluation must be repeated five times (p.5). Extra engineering unit
+checks are useful verification, not invented assessment deliverables.
+
+## Phase 0 - Initialization, analysis, interfaces
+
+- **Objectives:** establish the correct repository; locate/copy/verify the original PDF; extract Tasks 1-5 and submission requirements; design coherent interfaces without implementing them.
+- **Files:** AGENTS.md, README.md, .gitignore, all requested docstring-only Python files, placeholders, verified PDF, and the four design/validation documents.
+- **Scope:** read all 11 pages including Fig.1 and Tables 1-3; exact topology/address transcription; architecture, module contracts, phased acceptance, RTM, evidence/environment boundaries.
+- **Dependencies:** user's separate authorization to create the previously absent repository; existing Git/gh/Poppler/bundled Python tooling and accessible original PDF. No installations.
+- **Acceptance:** root/origin/main correct; destination identical to original by SHA-256 and size; 11 readable pages; all required files present; docstring-only ASTs; requirement/source/validation links coherent; no commit/push or business logic.
+- **Deliverables:** reviewable local initialization and documented actual validation results. GitHub remains an empty private repository until a commit/push is separately approved.
+- **Local tests:** file/schema/document consistency and AST/static checks only; no business unit suite is appropriate yet.
+- **Pending Ubuntu:** every Ryu/Mininet/OVS/network/IDS/performance claim.
+- **Exclusions:** functions/classes/constants/imports/handlers/algorithms, runtime deployment, fabricated evidence, packages, VM/WSL/Docker, Phase 1 work, commits/pushes.
+
+## Phase 1 - Task 1 configuration and Mininet topology
+
+- **Objectives:** build the exact Fig.1 network using Mininet Python API and Table 1 addressing.
+- **Files:** Codes/config.py, topology.py, tests for pure configuration/topology description; update relevant docs/log/RTM.
+- **Scope:** centralized immutable source values; stable proposed switch/port mapping; build_network(), main(), cleanup; remote c0 127.0.0.1:6633; OF1.3 for s1-s3; lifecycle limited to owned resources.
+- **Dependencies:** explicit Phase 1 approval, Phase 0 review; permitted lab Ryu learning-switch app for Ubuntu baseline only.
+- **Acceptance:** exact eight addresses/MACs, three switches, eight host links and two switch links; source/adapter checks pass locally. Full task acceptance additionally requires actual nodes/net/dump, pingall, controller connections, OF1.3 and installed rules in the course VM.
+- **Deliverables:** Task 1 implementation, local configuration tests, clearly separated later baseline evidence.
+- **Local tests:** unique host names/IP/MAC values, exact prefix/link sets and controller endpoint; fakes verify construction arguments and teardown without importing Mininet globally.
+- **Pending Ubuntu:** create/start/stop actual network, all five p.2 evidence categories with lab controller; no extra screenshot categories required.
+- **Exclusions:** team's Task 2 controller/policies, traffic/monitoring/IDS/performance; no Windows Mininet installation or course-VM replacement.
+
+## Phase 2 - Task 2 Ryu controller and enterprise policy
+
+- **Objectives:** replace the baseline lab app with the team's Ryu app, per-switch learning and Layer-3 policies.
+- **Files:** Codes/controller.py, policy.py, config.py; focused unit tests and contract/docs updates.
+- **Scope:** feature/table-miss event, Packet_In parsing, MAC maps, policy before any forwarding, Flow_Mod and Packet_Out, correct switch buffers, dynamic idle_timeout=5. Scope forwarding matches to preserve future TCP observation; inspect overlap with denied IPv4 traffic.
+- **Dependencies:** explicit approval, Phase 1 contract; review C-02/C-03/C-04 and numeric priority proposal. Ryu remains isolated from pure policy logic.
+- **Acceptance:** policy decisions for Table 2 correct locally; separate MAC tables; no forwarding on deny; all dynamic entries idle5, table-miss persistent; no broad rules that evade future IDS. Full task acceptance requires every p.3 evidence item.
+- **Deliverables:** controller/policy implementation, pure unit results, Ubuntu evidence only when actually run.
+- **Local tests:** allowed/denied/unlisted policy matrix, repeated learning on distinct DPIDs, protocol/address match construction, no Packet_Out on deny, timeout and priority arguments with simple datapath fakes.
+- **Pending Ubuntu:** authorized h7 reachability, h6-h7 denial plus h6-nonprotected success, MAC logs, forwarding and DROP dump, idle expiry with persistent table-miss, OF1.3. Capture one representative authorized host; source does not require eight screenshots.
+- **Exclusions:** IDS/rate tracking/automatic mitigation, traffic module, statistics, five-run metrics; do not retain an unrestricted Task 1 all-host expectation after policy activation.
+
+## Phase 3 - Task 3 traffic generation and monitoring
+
+- **Objectives:** ICMP, normal TCP, controlled high-rate h8 TCP; all-switch flow and port statistics, CSV and labeled graphs.
+- **Files:** Codes/traffic_generator.py, tcp_server.py, monitoring.py, controller.py statistics adapters, config.py; focused tests; genuine later Codes/results outputs.
+- **Scope:** host-namespace server/process lifecycle; bounded traffic rate/duration/target/port; distinguish packet rate and distinct connection-attempt rate; polling/replies with completed multipart samples, required monitoring fields, counter reset handling, two graphs from real samples only.
+- **Dependencies:** explicit approval, functioning Phase 2 design; resolve C-10/C-12/C-13 and inventory existing VM plotting/generation tools before choosing an adapter. No third-party installation.
+- **Acceptance:** local interfaces/aggregation correct; all six mandatory monitoring fields represented with units; flow/port scope documented; incomplete samples labeled; graph axes/units defined. Full task acceptance requires the three scenarios, flow/port evidence, CSV and both labeled graphs.
+- **Deliverables:** generation/server/monitoring modules and tests; actual CSV/graphs later; report discussion of normal vs high-rate behavior when measurements exist.
+- **Local tests:** validate parameters and pacing calculations using controlled time, bounded child cleanup, schema/CSV roundtrip, per-switch multipart completion, counter resets and byte deltas, table-miss exclusion and host-port volume scope. Use in-memory fixtures, clearly non-experimental.
+- **Pending Ubuntu:** real ICMP/normal TCP/high-rate h8-h7 jobs, actual packet-rate behavior vs requested pacing, statistics from s1-s3, genuine CSV, active OpenFlow flows and traffic volume graphs; actual labels/rendering reviewed.
+- **Exclusions:** IDS alerts/DROP/recovery or performance claims; no extra assessment scenarios or mock CSVs presented as results.
+
+## Phase 4 - Task 4 IDS and automatic mitigation
+
+- **Objectives:** new five-tuple rate detection with Packet_In plus stats, high-priority DROP, legitimate-host continuity, finite recovery and security_events.csv.
+- **Files:** Codes/flow_tracker.py, controller.py, monitoring.py integration and config.py; traffic-generator adjustments only within this approved scope; focused tracker/mitigation tests.
+- **Scope:** directional complete TCP keys, source ingress/run dedup, interval windows and strict threshold comparison, stats confirmation, timestamped alerts, mitigation state/deadline and timeout handling, log recording. Select and justify interval/threshold rather than importing invented source values.
+- **Dependencies:** explicit approval, Phase 3; resolve tuple reuse, polling/idle interaction, priority hierarchy, and finite hard deadline with idle5 (C-05 through C-09/C-13).
+- **Acceptance:** repeats/multi-switch/stat replies do not inflate rate; distinct source ports do count; equality does not exceed threshold; only detected source to h7 blocked; idle5 applied; deadline cannot extend indefinitely. Full acceptance requires all nine p.5 evidence items and chosen parameter justification.
+- **Deliverables:** pure tracker and controller integration, tests, genuine future alerts/security CSV and mitigation/recovery evidence.
+- **Local tests:** boundary windows, independent source counts, retransmissions, reverse keys, duplicate switches, stats confirmation, expired-rule recreation, explicit tracker reset, stale callbacks, deadline-limited reinstall and priorities. These test design behavior, not actual switches.
+- **Pending Ubuntu:** warm/cold flow-table observation, low-rate no alert, high-rate alert, displayed rate/threshold, actual high-priority DROP, h8 blocked, legitimate h7 access, automatic h8 restoration, security_events.csv. Validate stats arrival and timeout assumptions.
+- **Exclusions:** five-run quantitative claims and final report evidence that was not measured; no expansion into unrelated IDS features.
+
+## Phase 5 - Task 5 integration and five-run evaluation
+
+- **Objectives:** integrate Tasks 1-4 in experiment.py, demonstrate required functionality once, then five independent runs and four metric means.
+- **Files:** Codes/experiment.py plus minimal integration updates to existing modules/config; tests, docs/log; genuine per-run results directories in later approved runtime work.
+- **Scope:** controller/network/server readiness, functional sequence, traffic onset handshake, same-clock timestamps, real blocking observation, separate run state/evidence, metric collection, means, deterministic cleanup. Use lowercase canonical filename; do not create Experiment.py duplicate.
+- **Dependencies:** explicit approval; functioning earlier phases; approved C-11/C-14 measurement definitions; actual authorized course VM is necessary for quantitative completion. Windows-only readiness is not task completion.
+- **Acceptance:** all six integration checks pass once in the real environment; five independent valid runs each contain average RTT, active non-table-miss entries, detection time, mitigation response time; table plus four means and variation discussion; raw timestamps/evidence retained.
+- **Deliverables:** orchestrator and unit tests; only after real execution, five-run table/means and report-ready analysis. Standard deviation optional, not a new mandatory metric.
+- **Local tests:** pure aggregation including missing/failed runs, interval/sample selection and timing invariants; orchestration with fakes checks readiness/cleanup/run isolation but is explicitly not runtime evidence.
+- **Pending Ubuntu:** complete functional integration, five independently reset executions, timing-method calibration, raw counters/RTTs and effective block/recovery observations. Keep normal RTT separate from abnormal stage.
+- **Exclusions:** fabricated metrics, fabricated missing runs, platform installation, report/video production unless separately requested; neither commit nor push is implied.
+
+## Phase 6 - Complete local review and validation
+
+- **Objectives:** audit code/source conformity, approved interfaces, existing tests, documentation and submission readiness.
+- **Files:** all existing code/tests/docs under this repository; only fixes directly supported by review findings.
+- **Scope:** complete local review; syntax/tests; traceability/status audit; case-sensitive import/launch review; dependency/cleanup review; verify additional-module documentation and final deliverable checklist. Report runtime gaps explicitly.
+- **Dependencies:** explicit approval, previous implementations and evidence provenance; runtime evidence must actually exist before marking its RTM validation VERIFIED.
+- **Acceptance:** meaningful local checks pass, all findings accounted for, source conflicts preserved/resolved explicitly, every asserted experimental result backed by genuine evidence; no missing requirement silently marked complete.
+- **Deliverables:** review findings, corrected scoped files, updated validation log and RTM, honest remaining Ubuntu/submission checklist.
+- **Local tests:** all approved unit suites plus static import/packaging checks feasible on Windows; no spurious tests that merely mirror implementation.
+- **Pending Ubuntu:** rerun affected integration checks after fixes; confirm exact submission runs in provided VM. Review of a past log is not a fresh test.
+- **Exclusions:** automatic next phase, new features, environment changes, unapproved report/video creation, publishing/committing/pushing or final ZIP release without the applicable request.
+
+## Requirements traceability matrix
+
+All rows below have **implementation status PLANNED** and **validation status
+NOT STARTED** in Phase 0. PLANNED means there is a design mapping, not implemented
+business behavior. No coursework row is IMPLEMENTED, LOCALLY TESTED, VERIFIED,
+or satisfied by a skeleton. Phase 0 checks have separate records in the local log.
+Future status vocabulary: NOT STARTED, PLANNED, IMPLEMENTED, LOCALLY TESTED,
+UBUNTU VALIDATION PENDING, VERIFIED. Local tests and Ubuntu evidence remain
+separate even if both are present.
+
+Component names below are proposed interfaces, not existing functions. Paths in
+task tables are relative to Codes/ unless prefixed otherwise. Validation `Ubuntu`
+always means a future real test, not a completed action.
+
+### Task 1 - Enterprise SDN Network Deployment
+
+| ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
+|---|---|---|---|---|---|---|
+| T1-01 | Use Mininet Python API in topology.py to deploy Fig.1 | p.2 Task 1 | topology.py / build_network | Adapter review; Ubuntu launch | PLANNED | NOT STARTED |
+| T1-02 | c0, s1-s3, h1-h8 and every Fig.1 link, remote controller connections | pp.1-2 Fig.1 / Task 1 item 1 | config.py; topology.py / build_network | Exact set checks; Ubuntu net/dump and controller state | PLANNED | NOT STARTED |
+| T1-03 | Table 1 IP and MAC assignments, including /16 | p.1 Table 1; p.2 item 2 | config.py / host configuration | Exact address checks; Ubuntu dump | PLANNED | NOT STARTED |
+| T1-04 | OpenFlow 1.3 on every switch | p.2 item 3 | topology.py / switch configuration | Ubuntu protocol query and OF1.3 flow dump | PLANNED | NOT STARTED |
+| T1-05 | All hosts communicate in Task 1 baseline | p.2 item 4 | topology.py / lab-controller baseline | Ubuntu pingall | PLANNED | NOT STARTED |
+| T1-06 | Evidence of network creation using nodes, net, dump | p.2 Deliverables | topology.py; future report / deployment evidence | Capture all three actual command outputs | PLANNED | NOT STARTED |
+| T1-07 | Evidence of successful pingall | p.2 Deliverables | topology.py; future report / baseline evidence | Actual baseline pingall capture | PLANNED | NOT STARTED |
+| T1-08 | Evidence s1-s3 connect to Ryu and use OF1.3 | p.2 Deliverables | topology.py; controller / connections | Inspect each switch's live connection/protocol | PLANNED | NOT STARTED |
+| T1-09 | Installed switch forwarding-rule evidence | p.2 Deliverables | topology.py / baseline validation | Actual OpenFlow forwarding dump; no extra mandatory screenshot categories | PLANNED | NOT STARTED |
+
+### Task 2 - SDN Controller Development and Policy Enforcement
+
+| ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
+|---|---|---|---|---|---|---|
+| T2-01 | Ryu controller.py; replace Task 1 lab app | p.2 Task 1; p.3 Task 2 | controller.py / Ryu app | Source review and Ubuntu Ryu launch | PLANNED | NOT STARTED |
+| T2-02 | Layer-2 learning switch, dynamically learn source MAC | p.3 items 1-2 | controller.py / Packet_In learning | Unit events; Ubuntu learning log | PLANNED | NOT STARTED |
+| T2-03 | Per-switch MAC-to-port mapping | p.3 item 3 | controller.py / mac_to_port | Distinct-DPID unit check and live logs | PLANNED | NOT STARTED |
+| T2-04 | Packet_In processing and appropriate dynamic forwarding rules | p.3 item 4 | controller.py / Packet_In, Flow_Mod, Packet_Out design | Fakes plus actual forwarding/flow tables | PLANNED | NOT STARTED |
+| T2-05 | All dynamic entries idle timeout 5 seconds except table-miss | p.3 item 5 | controller.py / rule construction | Inspect all rule types; actual idle expiry | PLANNED | NOT STARTED |
+| T2-06 | Inspect IPv4 for Table 2 Layer-3 policies | p.3 item 6 / Table 2 | policy.py / check_policy; controller.py | Policy unit matrix; Ubuntu packet tests | PLANNED | NOT STARTED |
+| T2-07 | h1,h2,h3,h4,h5 to h7 allowed | p.3 Table 2 | config.py; policy.py / allow rules | Unit checks each source; one representative live authorized host suffices | PLANNED | NOT STARTED |
+| T2-08 | h6 to h7 denied | p.3 Table 2 / Deliverables | policy.py; controller.py / policy DROP | Real denial and visible DROP match | PLANNED | NOT STARTED |
+| T2-09 | h6 still reaches a non-protected host | p.3 Deliverables | policy.py; controller.py / default forwarding | Actual h6 to selected non-h7 test | PLANNED | NOT STARTED |
+| T2-10 | MAC learning visible in controller log | p.3 Deliverables | controller.py / learning log | Capture real per-switch learned entries | PLANNED | NOT STARTED |
+| T2-11 | Forwarding rules and h6-h7 DROP visible via ovs-ofctl dump-flows | p.3 Deliverables | controller.py / flow construction | Actual OF1.3 dump-flows | PLANNED | NOT STARTED |
+| T2-12 | Dynamic forwarding idle_timeout=5 evidence; table-miss remains after expiry | p.3 Deliverables | controller.py / timeouts | Before/after idle flow dumps | PLANNED | NOT STARTED |
+| T2-13 | Switch OF1.3 operation evidence under team controller | p.3 Deliverables | topology.py; controller.py | Actual connection/protocol and rule evidence | PLANNED | NOT STARTED |
+
+### Task 3 - Traffic Generation and Network Monitoring
+
+| ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
+|---|---|---|---|---|---|---|
+| T3-01 | traffic_generator.py and monitoring.py | p.3 Task 3 opening | traffic_generator.py; monitoring.py | File/interface review; actual execution later | PLANNED | NOT STARTED |
+| T3-02 | ICMP traffic between selected hosts | p.3 generator item 1 | traffic_generator.py / run_icmp | Actual selected-host ICMP experiment | PLANNED | NOT STARTED |
+| T3-03 | TCP between clients and h7 | p.3 generator item 2 | traffic_generator.py / run_tcp; tcp_server.py | Actual normal TCP experiment | PLANNED | NOT STARTED |
+| T3-04 | Configurable packet transmission rate, duration, destination host, TCP destination port | p.3 generator item 3 | config.py; traffic_generator.py / parameter contracts | Parameter units/pacing checks; actual VM behavior | PLANNED | NOT STARTED |
+| T3-05 | Controlled high-rate TCP h8 to h7 | p.3 generator item 4 | traffic_generator.py / run_high_rate_tcp | Real controlled high-rate experiment | PLANNED | NOT STARTED |
+| T3-06 | Periodic OpenFlow flow stats from all switches | p.3 monitoring item 1 | monitoring.py; controller.py / poll cycle | s1-s3 live request/reply evidence | PLANNED | NOT STARTED |
+| T3-07 | Relevant port statistics | p.3 monitoring item 2 | monitoring.py / port records | Live port stats and normalized counters | PLANNED | NOT STARTED |
+| T3-08 | Per-interval timestamp, switch ID, packet count, byte count, flow duration, active-flow count at minimum | p.4 monitoring item 3 | monitoring.py / flow and interval records | Schema checks plus actual complete interval rows | PLANNED | NOT STARTED |
+| T3-09 | Store collected monitoring statistics as CSV | p.4 monitoring item 4 | monitoring.py / CSV writer | CSV parse/units/header and raw-data provenance | PLANNED | NOT STARTED |
+| T3-10 | At least two labeled network-behavior-over-time graphs | p.4 monitoring item 5 | monitoring.py / generate_graphs | Render actual results; inspect axes/labels | PLANNED | NOT STARTED |
+| T3-11 | Active OpenFlow flows over time graph | p.4 Deliverables | monitoring.py / active-flow graph | Genuine time series; table-miss scope labeled | PLANNED | NOT STARTED |
+| T3-12 | Traffic volume over time graph | p.4 Deliverables | monitoring.py / volume graph | Genuine byte deltas and scope/units labeled | PLANNED | NOT STARTED |
+| T3-13 | Evidence of ICMP, normal TCP, h8 high-rate TCP, flow stats, port stats and CSV | p.4 Deliverables | traffic_generator.py; monitoring.py; future report | Three scenario captures plus generated outputs | PLANNED | NOT STARTED |
+| T3-14 | Brief report discussion of normal vs high-rate differences; no further scenarios required | p.4 closing paragraph | Report/Report_Coursework_II.pdf / Testing and Results | Compare actual measured behavior | PLANNED | NOT STARTED |
+
+### Task 4 - Intrusion Detection and Automatic Mitigation
+
+| ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
+|---|---|---|---|---|---|---|
+| T4-01 | Use Packet_In together with Task 3 OpenFlow stats | p.4 Task 4 opening | controller.py; monitoring.py; flow_tracker.py | Event/stat reconciliation unit checks; Ubuntu trace | PLANNED | NOT STARTED |
+| T4-02 | TCP flow key: source IP, destination IP, source TCP port, destination TCP port, transport protocol | p.4 five-tuple list | flow_tracker.py / TCP key | Each field distinguishes keys; live parsed examples | PLANNED | NOT STARTED |
+| T4-03 | h8 makes multiple distinct TCP connection attempts to h7 | p.4 security experiment | traffic_generator.py / run_high_rate_tcp | Actual distinct source-port/five-tuple evidence | PLANNED | NOT STARTED |
+| T4-04 | Configurable monitoring interval; newly observed flow count per interval | p.4 opening / item 1 | config.py; flow_tracker.py / record_packet_in | Window/dedup unit cases; actual interval counts | PLANNED | NOT STARTED |
+| T4-05 | Calculate new-flow creation rate in new flows per second | p.4 item 2 / threshold paragraph | flow_tracker.py / calculate_rate | Count / actual elapsed seconds; live rate | PLANNED | NOT STARTED |
+| T4-06 | Configurable threshold; suspicious when rate exceeds it | p.4 threshold paragraph / item 3 | config.py; controller.py / compare | Below/equal/above unit checks; display actual threshold | PLANNED | NOT STARTED |
+| T4-07 | Detect abnormal high-rate h8 traffic | p.4 item 4 | controller.py / IDS | Actual h8 high-rate alert | PLANNED | NOT STARTED |
+| T4-08 | Alert includes timestamp, source host/IP, measured rate, threshold | p.4 item 5 | controller.py / security alert | Required alert fields in real log | PLANNED | NOT STARTED |
+| T4-09 | High-priority OpenFlow DROP prevents detected traffic reaching h7 | p.4 item 6 | controller.py / mitigation | Live priority/match dump and blocked h8-h7 probe | PLANNED | NOT STARTED |
+| T4-10 | Legitimate hosts continue communicating with h7 | p.4 item 7 | controller.py / scoped DROP | At least one simultaneous legitimate-host probe | PLANNED | NOT STARTED |
+| T4-11 | Finite mitigation timeout; automatic h8 restoration | p.4 item 8 | controller.py / mitigation deadline | Actual expiry and restored h8-h7 access | PLANNED | NOT STARTED |
+| T4-12 | Low-rate h8 does not trigger alert | p.5 Deliverables | traffic_generator.py; controller.py | Real low-rate run and no-alert observation window | PLANNED | NOT STARTED |
+| T4-13 | Evidence of high-rate detection, rate, threshold, alert and high-priority DROP | p.5 Deliverables | controller.py; monitoring.py / security records | Correlated real logs and flow dump | PLANNED | NOT STARTED |
+| T4-14 | Evidence of h8 blocking, legitimate continuity and post-timeout h8 recovery | p.5 Deliverables | experiment.py / functional verification | Timestamped before/during/after probes | PLANNED | NOT STARTED |
+| T4-15 | Generated security_events.csv | p.5 Deliverables | controller.py / security CSV | Actual parseable event log with provenance | PLANNED | NOT STARTED |
+| T4-16 | Explain and justify monitoring interval and threshold in report | p.5 paragraph after Deliverables | Report/Report_Coursework_II.pdf / design/results | Justification against real low/high-rate observations | PLANNED | NOT STARTED |
+
+### Task 5 - System Integration and Performance Evaluation
+
+| ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
+|---|---|---|---|---|---|---|
+| T5-01 | Integrate Tasks 1-4 using experiment.py | p.5 Task 5 opening | experiment.py / orchestration | Actual integrated startup and shutdown | PLANNED | NOT STARTED |
+| T5-02 | Topology deployed and required hosts reachable | p.5 functional item 1 | experiment.py; topology.py / verify_functionality | Live policy-aware reachability | PLANNED | NOT STARTED |
+| T5-03 | MAC learning and OpenFlow rule installation work | p.5 functional item 2 | experiment.py; controller.py | Live logs and flow dump | PLANNED | NOT STARTED |
+| T5-04 | Task 2 Layer-3 policies enforced | p.5 functional item 3 | experiment.py; policy.py | Actual allow/deny/nonprotected checks | PLANNED | NOT STARTED |
+| T5-05 | Monitoring and statistics work | p.5 functional item 4 | experiment.py; monitoring.py | Actual completed flow/port intervals and CSV | PLANNED | NOT STARTED |
+| T5-06 | Controlled abnormal TCP h8-h7 generated | p.5 functional item 5 | experiment.py; traffic_generator.py | Actual distinct attempts and start event | PLANNED | NOT STARTED |
+| T5-07 | Detect/mitigate, preserve legitimate access, restore h8 | p.5 functional item 6 | experiment.py; controller.py | Actual alert/block/continuity/recovery sequence | PLANNED | NOT STARTED |
+| T5-08 | Demonstrate full functionality once | p.5 functional paragraph / Deliverables | experiment.py / functional scenario | One genuine integrated demonstration | PLANNED | NOT STARTED |
+| T5-09 | Five independent quantitative experimental runs | p.5 evaluation paragraph | experiment.py / run lifecycle | Five reset states and distinct raw run records | PLANNED | NOT STARTED |
+| T5-10 | Average RTT: authorized client to h7 in normal operation | p.5 Table 3 | experiment.py / RTT measurement | Real RTT samples and per-run mean | PLANNED | NOT STARTED |
+| T5-11 | Active flows: number of active non-table-miss entries | p.5 Table 3 | monitoring.py; experiment.py / metric aggregation | Actual flow snapshots; explicit sampling definition | PLANNED | NOT STARTED |
+| T5-12 | Detection time: abnormal start to security alert | p.5 Table 3 | experiment.py; controller.py / timestamps | Same-clock actual start/alert trace | PLANNED | NOT STARTED |
+| T5-13 | Mitigation response: detection to effective blocking-rule installation | p.5 Table 3 | experiment.py; controller.py / block observation | Barrier, table and probe with bounds | PLANNED | NOT STARTED |
+| T5-14 | Table with four metrics for each of five runs; average of each metric | p.5 Deliverables | experiment.py / collect_results; future report | Validate five complete rows and four means | PLANNED | NOT STARTED |
+| T5-15 | Discuss measured performance and between-run variation | p.5 Deliverables | Report/Report_Coursework_II.pdf / Testing and Results | Discussion grounded in actual five runs; std dev optional | PLANNED | NOT STARTED |
+
+### Submission, environment, report, and integrity
+
+| ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
+|---|---|---|---|---|---|---|
+| S-01 | Team leader submits soft copy via Learning Mall by 10 Dec 2026 23:59 | p.1 submission header; p.8 late policy | Final handoff / submission checklist | Team checks portal deadline and upload; no submission now | PLANNED | NOT STARTED |
+| S-02 | Python 3; all five required programs included | p.6 Codes items 1-5 | Codes/topology.py, controller.py, traffic_generator.py, monitoring.py, experiment.py | Actual runnable package inventory in Ubuntu; C-01 case discrepancy | PLANNED | NOT STARTED |
+| S-03 | Additional Python files permitted but clearly described in report | p.6 Codes closing | Auxiliary modules; report / Implementation | Every additional submitted file accounted for | PLANNED | NOT STARTED |
+| S-04 | Students explain operation of all submitted code | p.6 NOTE | Team review / demo preparation | Each member reviews and explains actual implementation | PLANNED | NOT STARTED |
+| S-05 | Cover lists every full name and ID; pinyin for Chinese students, passport name for international students | p.6 Project Report | Report/Report_Coursework_II.pdf / cover | Actual team information check | PLANNED | NOT STARTED |
+| S-06 | Report be 6 pages excluding cover; IEEE conference double-column; PDF; Report_Coursework_II.pdf | p.6 Project Report | Report/Report_Coursework_II.pdf | Page count, layout and exact filename check | PLANNED | NOT STARTED |
+| S-07 | Abstract: problem, platform, functionality, main experimental findings | p.6 Abstract | Report/Report_Coursework_II.pdf / Abstract | Evidence-backed section review | PLANNED | NOT STARTED |
+| S-08 | Introduction: SDN, motivation/problem/objectives/practical relevance/main functions; own words | p.6 section 1 | Report/Report_Coursework_II.pdf / Introduction | Original explanation against required topics | PLANNED | NOT STARTED |
+| S-09 | Related Work: relevant research/reports/approaches and relation to implemented NetGuardian | p.6 section 2 | Report/Report_Coursework_II.pdf / Related Work | Accurate cited sources and explicit implementation relevance | PLANNED | NOT STARTED |
+| S-10 | System Design: Fig.1 architecture/roles, module interactions, L2 learning, L3 policy, monitoring, five-tuple, new-flow rate, mitigation/recovery | pp.6-7 section 3 | Report/Report_Coursework_II.pdf / System Design | All design topics covered; useful conventional diagrams/flowcharts/pseudocode where appropriate | PLANNED | NOT STARTED |
+| S-11 | Implementation: OS/software, Mininet, Ryu, OVS/OF1.3, Python, topology, learning, policy, traffic, stats/CSV, IDS/recovery, difficulties/resolutions | p.7 section 4 | Report/Report_Coursework_II.pdf / Implementation | Explain actual decisions; avoid large source blocks | PLANNED | NOT STARTED |
+| S-12 | Testing and Results: Tasks 1-5 evidence, five runs/four metrics, tables/figures, normal/high-rate, threshold effectiveness, legitimate continuity, variation | p.7 section 5 | Report/Report_Coursework_II.pdf / Testing and Results | Each task RTM links real evidence and measured analysis | PLANNED | NOT STARTED |
+| S-13 | Conclusion: implementation, main evaluation findings, improvements/extensions | p.7 section 6 | Report/Report_Coursework_II.pdf / Conclusion | Conclusions supported by real evaluation | PLANNED | NOT STARTED |
+| S-14 | Acknowledgment: name (ID): XX% per member; omitted contributions treated equal | p.7 Acknowledgment | Report/Report_Coursework_II.pdf / contributions | Team confirms actual contribution shares | PLANNED | NOT STARTED |
+| S-15 | IEEE-style references | p.7 References | Report/Report_Coursework_II.pdf / References | Citation and bibliography review | PLANNED | NOT STARTED |
+| S-16 | 10-minute Tasks 1-5 demonstration; every member meaningfully participates/explains | p.7 Video Demonstration | Video/ / final demonstration | Actual duration, coverage, all-member participation | PLANNED | NOT STARTED |
+| S-17 | One ZIP per team; CSI201-CW-II-Student1Name-Student2Name-Student3Name-Student4Name-Student5Name.zip, adjusted to team size | p.7 Compulsory Submission | Final archive / packaging checklist | Exact real names and one ZIP | PLANNED | NOT STARTED |
+| S-18 | Exactly Codes, Report, Video top-level folders; code files, report, 10-minute video in corresponding folders | p.7 Compulsory Submission | Final archive / folder contents | ZIP listing, extraction and completeness check | PLANNED | NOT STARTED |
+| S-19 | All programs execute in module-provided Ubuntu environment; all required files included | p.7 Compulsory Submission | Codes/ / clean package execution | Fresh extracted archive execution in provided VM | PLANNED | NOT STARTED |
+| S-20 | Use module VM and its installed packages; Python/Mininet/OVS/OF1.3/Ryu; no extra third-party packages absent teaching permission | p.8 Software and Libraries | Runtime adapters / dependency review | VM inventory and authorized-package audit | PLANNED | NOT STARTED |
+| S-21 | Every member understands, critically evaluates, tests, verifies and can explain AI-assisted content; responsibility remains with students | p.8 AI Permissions | Team review / code, design, results, analysis | Member review/demonstration, no claim of AI replacing responsibility | PLANNED | NOT STARTED |
+| S-22 | No generative-AI-created submission images/diagrams/plots/figures/screenshots/visual evidence; use own implementation/results/analysis or appropriate conventional tools | p.8 AI Permissions | Report/; Video/; Codes/results / evidence workflow | Visual provenance and tool/source review | PLANNED | NOT STARTED |
+| S-23 | Acknowledge appropriate generative AI use by referencing tool used | p.8 AI Permissions | Report/Report_Coursework_II.pdf / acknowledgment/references | Actual AI assistance disclosure reviewed | PLANNED | NOT STARTED |
+| S-24 | Follow academic integrity rules; no plagiarism/collusion/copied/procured work/AI offenses/data falsification | p.8 Academic Integrity | Whole submission / team review | Originality, sources and real-data provenance review | PLANNED | NOT STARTED |
+| S-25 | Collaboration only within registered team; no sharing assessed work with other teams or using their material | p.8 Academic Integrity | Repository/access and team workflow | Private access review; team confirms provenance | PLANNED | NOT STARTED |
+| S-26 | Results/screenshots/figures/CSV/evidence from team's own implementation/experiments; no fabrication/modification/presentation of unmeasured results | p.8 Academic Integrity | Codes/results; Report/; Video/ | Raw evidence to presented result traceability | PLANNED | NOT STARTED |
+| S-27 | Marking allocation and task criteria inform required coverage | pp.9-11 Marking Criteria | This plan; all five task components | Rubric-to-RTM review, no marks claimed in Phase 0 | PLANNED | NOT STARTED |
+
+## Marking distribution transcribed from pp.9-11
+
+The coursework is 20% of the overall module mark (p.1). The following percentages
+are within this coursework, not additional percentages of the entire module.
+
+| Report category | Weight |
+|---|---|
+| Abstract | 3% |
+| Introduction | 5% |
+| Related Work | 4% |
+| System Design | 8% |
+| Implementation | 7% |
+| Testing and Results | 10% |
+| Conclusion | 3% |
+| Content subtotal | 40% |
+| Presentation: structure, figures, tables, formatting | 5% |
+| Writing: technical clarity, accuracy, conciseness | 5% |
+| Report total | 50% |
+
+| Code task | Weight | Full / mostly correct / partial / absent bands in source |
+|---|---|---|
+| Task 1 | 8% | 7-8 / 4-6 / 1-3 / 0 |
+| Task 2 | 12% | 10-12 / 6-9 / 2-5 / 0-1 |
+| Task 3 | 10% | 9-10 / 6-8 / 2-5 / 0-1 |
+| Task 4 | 12% | 10-12 / 6-9 / 2-5 / 0-1 |
+| Task 5 | 8% | 7-8 / 4-6 / 1-3 / 0 |
+| Code total | 50% | No self-awarded marks in this phase |
+
+Rubric bullets on pp.9-11 repeat the task features/evidence above. Task 5's highest
+band requires complete integration, five valid runs, averages and appropriate
+analysis. No separate video percentage appears in the marking table, although
+the video is compulsory. Do not invent one.
+
+## Unresolved issues and decisions before later phases
+
+See [architecture.md](architecture.md#e-architectural-risks-and-unresolved-decisions)
+for C-01 through C-16, including source filename case, Task 1/2 staging, Table 2 h8
+omission, identical /16 group labels, forwarding/observation overlap, tuple reuse,
+multi-switch deduplication, dynamic idle5 vs finite mitigation period, statistics
+coordination, active-flow sampling, volume definition, parameter units and values,
+effective-block timing, and unavailable VM package/version facts.
+
+Recommended review sequence: Phase 1 approves exact port mapping; Phase 2 approves
+match specificity/default unlisted policy; Phase 3 approves rate/volume/sampling
+contracts after VM capability inventory; Phase 4 approves tracker lifetime and
+deadline timeout behavior with interval/threshold justification; Phase 5 approves
+all metric sampling/timing definitions before collecting five-run evidence.
+These approvals do not permit bypassing explicit phase gates.
+
+The report source says **be 6 pages, excluding the cover page**, rather than
+explicitly saying a maximum. Plan six body pages including required final sections;
+ask the teaching team if references may be excluded rather than assuming that.
+No separate reference-page allowance is stated. The exact ZIP video filename,
+switch port numbers, run lengths and software versions are also unspecified.
+Preserve the p.6/p.5 filename discrepancy until formally clarified; do not silently
+rename the canonical module. No critical source requirement was substituted.

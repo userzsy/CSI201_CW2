@@ -1,0 +1,187 @@
+# NetGuardian architecture - Phase 0 design
+
+No software behavior described here is implemented. The original
+[PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
+coursework requirement; **B** denotes a proposed engineering decision; **C** denotes
+an unresolved issue. Page references use physical/printed PDF pages, 1-11.
+
+## A. Enterprise network architecture
+
+**A - p.1 Table 1; p.2 Fig.1 and Task 1.** One Ryu controller c0 at
+`127.0.0.1:6633`, three OpenFlow 1.3 switches, and eight hosts. Controller connections
+are c0-s1, c0-s2, c0-s3; they are control-plane relationships, not extra Mininet
+host/data links. Data links are s1-s2, s2-s3, s1-h1, s1-h2, s2-h3, s2-h4,
+s2-h5, s3-h6, s3-h7, s3-h8. There is no s1-s3 link or redundant path.
+
+| Host | Switch | Exact role | Exact IP/prefix | Exact MAC |
+|---|---|---|---|---|
+| h1 | s1 | Administrator 1 | 10.0.1.11/16 | 00:00:00:00:01:11 |
+| h2 | s1 | Administrator 2 | 10.0.1.12/16 | 00:00:00:00:01:12 |
+| h3 | s2 | Staff 1 | 10.0.2.21/16 | 00:00:00:00:02:11 |
+| h4 | s2 | Staff 2 | 10.0.2.22/16 | 00:00:00:00:02:12 |
+| h5 | s2 | Engineering | 10.0.2.23/16 | 00:00:00:00:02:13 |
+| h6 | s3 | Guest | 10.0.3.31/16 | 00:00:00:00:03:11 |
+| h7 | s3 | Enterprise Server | 10.0.3.40/16 | 00:00:00:00:03:20 |
+| h8 | s3 | Security Test Host | 10.0.3.99/16 | 00:00:00:00:03:99 |
+
+h7 is protected; h8 produces controlled abnormal traffic. Fig.1 groups hosts as
+Administration, Staff & Engineering, and Services & Guest, each labeled
+`10.0.0.0/16`. This is one shared IP prefix as printed; do not infer VLANs, /24s,
+routers, gateways, switch IP addresses, or extra links. Switch port numbers/DPIDs
+are not prescribed; **B** assign stable explicit DPIDs and ports later in config
+and verify the actual `net`/`dump` output before using any ingress mapping.
+
+**A - p.3 Table 2.** IPv4 communication from h1/h2 (Administrators), h3/h4 (Staff),
+and h5 (Engineering) to h7 is allowed; h6 (Guest) to h7 is denied. h6 must still
+reach another non-protected host. **B** default allow for unlisted traffic maintains
+ordinary L2 connectivity and Task 4 h8 baseline/recovery. Table 2 itself does not
+list h8; this default is a design proposal, supported by Task 4's test needs.
+
+## B. Software architecture and relationships
+
+| Module | Responsibility | Planned collaborators / boundary |
+|---|---|---|
+| `topology.py` | Mininet network construction and lifecycle (Task 1) | config; returns a started network to experiment; Mininet import stays in adapter |
+| `controller.py` | One Ryu app: Packet_In, MAC learning, policy, Flow_Mod, Packet_Out, IDS, mitigation (Tasks 2/4) | config, policy, flow_tracker, monitoring; owns all datapath sends and Ryu handlers |
+| `traffic_generator.py` | ICMP and normal/high-rate TCP (Task 3) | config; launches bounded processes through Mininet host handles; tcp_server receives TCP |
+| `monitoring.py` | Poll scheduling advice, reply processing, flow/port CSV, interval summaries, graphs (Task 3) | controller supplies stats events; standard-library pure aggregation; plotting adapter chosen from VM tools |
+| `experiment.py` | Start/verify/measure/collect/clean up; five independent runs (Task 5) | config, topology, traffic_generator, tcp_server, completed monitoring outputs; manages controller subprocess |
+| `config.py` | Exact source network constants plus distinct proposed runtime parameters | all modules; no Ryu or Mininet import |
+| `policy.py` | Pure IPv4 policy evaluation and decision/reason | controller; config policies; no OpenFlow object construction |
+| `flow_tracker.py` | Pure directional TCP keys, run-scoped dedup, first-seen windows and statistics confirmation | controller; no network I/O |
+| `tcp_server.py` | Bounded TCP service in h7 namespace | experiment lifecycle and traffic_generator clients; standard-library sockets in future implementation |
+
+**B - process model.** Mininet/orchestration runs in one privileged process;
+`ryu-manager` runs controller.py in another process on the same Ubuntu VM. The
+controller owns its datapaths, MAC maps, tracker, and monitoring state. Experiment
+must not instantiate a second controller or assume shared Python globals across
+processes. h7 server and traffic jobs run in the appropriate host namespaces.
+Controller outputs and an append-only lifecycle event file under one run directory
+provide the small cross-process contract. No HTTP service, database, message bus,
+or new package is proposed. A controller-ready record and per-switch connection
+events gate startup; an explicit stop request/process signal ends polling and
+flushes output before collection. See interface contracts for ownership.
+
+Required external dependencies remain in runtime adapters. Pure config, policy,
+tracking, and aggregation are designed for Windows `unittest`. Local fakes do not
+prove Ryu event timing, Mininet namespaces, OVS rules, or wire behavior.
+
+## C. Proposed data flows
+
+1. **MAC learning/forwarding (A p.3; B ordering).** Switch feature event installs
+   persistent table-miss to controller. Packet_In identifies datapath/input port,
+   parses packet, and learns source MAC in `mac_to_port[dpid]`. Decide policy before
+   any forwarding/Packet_Out. Allowed unknown destinations are flooded on this
+   loop-free tree; known destinations receive an appropriately scoped forwarding
+   Flow_Mod and Packet_Out (or correct buffer handling). MAC learning appears in
+   controller logs. All dynamic rules have idle_timeout=5; table-miss survives.
+2. **Layer-3 policy (A p.3).** For IPv4, consult policy.py using source/destination
+   IP; a deny produces no forwarding Packet_Out and installs the visible h6-h7
+   DROP match. Permit ARP resolution without using a MAC-only rule that could
+   later bypass IPv4 checks. **B** ARP forwarding is scoped to ARP; other forwarding
+   matches include enough protocol/address fields to preserve policy and IDS.
+3. **Traffic (A pp.3-4).** Orchestrator starts h7 listener, then selected ICMP,
+   normal TCP, and controlled h8-h7 high-rate TCP jobs. Parameters cover rate,
+   duration, destination, and TCP destination port. Distinct source ports create
+   distinct h8 TCP connection attempts; simply increasing bytes in one connection
+   does not satisfy new-flow detection. Attempts, connections, and data packets
+   are logged distinctly; **C** precise packet-rate pacing needs an approved
+   definition and VM capability check, not a silent rename to byte rate.
+4. **Flow/port statistics (A pp.3-4).** One controller-owned periodic scheduler
+   requests both statistics types from every connected switch. Track dpid/xid and
+   multipart completion per interval. monitoring.py parses immutable normalized
+   records and writes CSV; incomplete/disconnected samples are flagged, not zeroed.
+   Cumulative counters become deltas with reset detection. Flow rows include all
+   six mandatory fields and per-switch active count for the same completed sample.
+   Label both graphs with time/units and counting scope. **B** traffic volume uses
+   host-facing RX byte deltas across switches, avoiding inter-switch double counting;
+   the active-rules graph sums switch entries, not unique end-to-end TCP flows.
+5. **Five-tuple observation (A p.4; B matching).** Parse IPv4/TCP source/destination
+   IP and ports, protocol 6. For TCP toward h7, install exact directional five-tuple
+   forwarding matches (plus OpenFlow prerequisites/in_port where needed), never a
+   broader MAC/IP forwarding rule that masks unseen TCP ports. Reverse response
+   traffic has a different key and is excluded from client-to-h7 rate counting.
+   Unknown/unparsed packets do not become invented TCP keys.
+6. **New-flow rate (A pp.4-5; B accounting).** Packet_In records first observation
+   once per run/key at the source host's ingress switch/port. Statistics confirm
+   rule activity and counters for that key; they do not increment a second count.
+   Repeated packets, retransmissions, multi-switch copies, and flow reinstallation
+   do not create extra new-flow events. Count distinct first observations in
+   half-open windows `[start,end)` per source to h7; divide by actual elapsed
+   seconds and compare strictly `rate > threshold`. Requests/replies carry interval
+   identifiers. Statistics-only observations flag a coverage problem and cannot
+   silently masquerade as accurately timed Packet_In creation events. **C** lifetime
+   of a reused identical tuple is not specified; proposal is one key per independent
+   run, with tracker reset only between runs. Review before implementation.
+7. **Alerts (A pp.4-5).** At threshold crossing create timestamped source-host/IP,
+   measured-rate and threshold event; write `security_events.csv`. **B** add run,
+   event/window IDs, first-seen counts, and monotonic timings. The controller is
+   the sole security log writer; do not let experiment.py race to append rows.
+8. **Mitigation/recovery (A pp.4-5; B realization).** Install source-IP/destination-h7
+   IPv4 DROP above forwarding and policy priority; source ingress s3 prevents h8
+   reaching h7 without affecting h1-h5. Proposed relative priority is
+   `mitigation > policy deny > forwarding > table-miss`, numeric values pending.
+   Dynamic DROP uses idle_timeout=5 as p.3 states, plus finite hard_timeout=T.
+   To keep a fixed mitigation period if idle expiry happens early, track a
+   deadline and reinstall only with remaining lifetime, never restarting T.
+   While that deadline is active, the Packet_In path must also suppress forwarding
+   and Packet_Out for this source/destination, so a temporarily expired switch
+   DROP cannot open a forwarding gap. At/after deadline do not refresh it; explicit
+   removal/expiry restores h8. Account for integer OpenFlow timeout granularity.
+   This is a reconciliation proposal that still needs actual Ubuntu tests. Barrier reply plus
+   flow dump and blocked probe validate effective installation; sending Flow_Mod
+   alone is not success. Verify legitimate traffic during the same block window.
+9. **Five runs (A p.5).** Functional suite once, then five isolated runs with fresh
+   network/controller state, learning tables, trackers, counters, processes and
+   separate directories. Normal authorized-client RTT first; capture the chosen
+   active non-table-miss rule metric; start abnormal traffic, time alert and
+   effective block; verify continuity and recovery, then clean up. Record each
+   metric and its five-run arithmetic mean. Failed/missing runs stay visible and
+   must be resolved; do not relabel a repeated sample as an independent run.
+
+## D. Measurements and configuration decisions
+
+**A - p.5 Table 3:** RTT is the mean round-trip time for an authorized client to h7
+during normal operation; active flows are active non-table-miss entries; detection
+time runs from abnormal-traffic start to security alert; mitigation response time
+runs from detection to effective blocking-rule installation. Five runs, four metrics
+per run and four means are required; standard deviation is optional.
+
+**B:** UTC ISO 8601 wall time for records, monotonic seconds for elapsed durations;
+all controller/orchestrator timestamps must share the same VM clock domain.
+Use a traffic-child start acknowledgment for actual abnormal onset. A request to
+start traffic is not equivalent. Barrier completion is an installation
+acknowledgment; correlate flow-table and blocked-probe evidence and report timing
+bounds if effective block cannot be observed exactly. Never report send-time as
+effective installation. A common bounded observation procedure is required for
+all runs; see unresolved issues below.
+
+No interval, IDS threshold, TCP port, payload size, traffic rate/duration, mitigation
+duration, numeric priorities, or statistical aggregation constant is prescribed
+in the PDF. Centralize them with provenance and justify the selected interval
+and threshold in the final report. No live defaults are implemented in Phase 0.
+
+## E. Architectural risks and unresolved decisions
+
+| Issue | Source / distinction | Proposed resolution / pending validation |
+|---|---|---|
+| C-01 filename case | p.5 `experiment.py`; p.6 `Experiment.py` | User selects lowercase canonical; confirm packaging spelling; never duplicate by case |
+| C-02 topology all-host reachability vs policy | p.2 all-host Task 1; p.3 h6-h7 denial | Separate baseline lab controller evidence from team controller evidence; preserve both requirements |
+| C-03 h8 policy omitted | Table 2 lists h1-h6; Task 4 requires h8 baseline and recovery | Proposed default allow outside listed denial; label this inference |
+| C-04 broad forwarding hides new flows | Engineering risk for p.4 five-tuples | Protocol/IPv4/TCP exact matches for protected TCP; inspect every overlapping rule and cold/warm-table tests |
+| C-05 duplicate observations | Engineering risk; no explicit PDF dedup algorithm | One run/key at source ingress, stats confirmation only; verify multi-switch and timeout replay cases |
+| C-06 tuple reuse / flow meaning | p.4 does not define when a reused identical key becomes new | Proposed once per run; do not equate a switch rule with a TCP connection; review reuse in generator |
+| C-07 timeout vs sampling | idle5 p.3; stats polling p.3-4 | Packet_In first-seen events independent of rule lifetime; stats may miss expired rules; record gaps |
+| C-08 priorities / stale allowed rules | high-priority DROP p.4; numeric values absent | Priority hierarchy plus explicit source/dest match; test pre-existing forwarding rules |
+| C-09 idle_timeout vs hard_timeout | all dynamic idle5 p.3; finite mitigation p.4 | Deadline-limited reinstall with idle5 and hard remaining lifetime; verify no early access or indefinite extension; seek clarification if needed |
+| C-10 event coordination | Engineering risk for Packet_In plus stats | One Ryu state owner; one scheduler; immutable snapshots; match multipart/xid replies; flush before shutdown |
+| C-11 active-flow metric sampling | p.5 excludes table-miss but gives no sampling instant or aggregate | Propose peak network-wide non-table-miss entry count over complete intervals per run; label peak and include policy/DROP entries; seek agreement before experiments |
+| C-12 traffic-volume graph | p.4 does not specify byte/packet, delta/cumulative, or network scope | Propose host-ingress byte deltas per interval; label bytes/interval; preserve raw flow/port counters |
+| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Select and justify using permitted VM capabilities; distinguish attempts/s from packets/s; no numeric assumption yet |
+| C-14 mitigation timing accuracy | p.5 effective installation; no clock/probe method | Use same clock, barrier + dump + probe, record acknowledgment and observation bounds; calibrate before five runs |
+| C-15 permitted VM packages / launch mode | p.8 supplied VM, no versions/API/plotting choice supplied | Inventory course VM later; no installs or environment changes now; check package vs ryu-manager import paths |
+| C-16 /16 group labels | Fig.1 groups share 10.0.0.0/16; Table 1 all /16 | Preserve addresses and topology; do not infer routed or VLAN segmentation |
+
+These are recorded decisions/questions, not altered coursework requirements. None
+blocks writing the Phase 0 design, but affected choices must be reviewed before
+their implementation or measurement. No runtime functionality has been verified.
