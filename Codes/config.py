@@ -3,13 +3,14 @@
 仅依赖 dataclasses、ipaddress 等 Python 标准库，可在 Windows 独立验证。
 主机取自 PDF p.1 Table 1，连线与控制器取自 p.2 Fig.1；Task 2 仅追加主机身份策略、
 流表优先级和超时；Task 3 追加流量/服务器/监控设置。不改变 Phase 1 配置，
-不定义 IDS 或性能实验参数。
+Task 4 追加 IDSConfig 初始工程值；不定义 Task 5 性能实验参数。
 测试使用独立转录的原文数据核对本模块，避免自证。
 """
 
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Interface
 import re
+import math
 from typing import Iterable, Optional, Tuple
 
 
@@ -290,3 +291,51 @@ def host_ip(name: str) -> str:
         if host.name == name:
             return str(IPv4Interface(host.ip).ip)
     raise ValueError(f"未知主机: {name}")
+
+
+# Task 4 cookie 的低 8 位表示角色，高位区分会话/generation；MAC 移动仅删转发角色。
+COOKIE_ROLE_MASK = 0xFF
+COOKIE_GENERATION_SHIFT = 8
+COOKIE_SESSION_SHIFT = 32
+COOKIE_GENERATION_LIMIT = (1 << (COOKIE_SESSION_SHIFT - COOKIE_GENERATION_SHIFT)) - 1
+COOKIE_SESSION_MASK = COOKIE_EXACT_MASK >> COOKIE_SESSION_SHIFT
+MITIGATION_COOKIE_ROLE = 3
+MITIGATION_PRIORITY = 200
+TCP_PROTOCOL = 6
+
+
+@dataclass(frozen=True)
+class IDSConfig:
+    """Task 4 初始工程参数（PDF pp.4-5），不是课程指定值，尚未 Ubuntu 校准。
+
+    低/高速为 connections/s，不替换 Task 3 包速率；实际移除可能先由 idle5 触发。
+    """
+
+    monitoring_interval_s: float = 5.0
+    threshold_new_flows_per_s: float = 5.0
+    low_rate_connections_per_s: float = 1.0
+    high_rate_connections_per_s: float = 10.0
+    mitigation_hard_timeout_s: int = 15
+    target_source_host: str = "h8"
+    target_destination_host: str = PROTECTED_SERVER_HOST
+    target_protocol: int = TCP_PROTOCOL
+
+    def __post_init__(self) -> None:
+        """纯校验有限参数/主机/TCP；非法值抛 ValueError，无网络或文件副作用。"""
+        positive = (self.monitoring_interval_s, self.low_rate_connections_per_s, self.high_rate_connections_per_s)
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in positive):
+            raise ValueError("IDS interval/traffic rates 必须为有限正数")
+        threshold = self.threshold_new_flows_per_s
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(threshold) or threshold < 0:
+            raise ValueError("IDS threshold 必须为有限非负数")
+        if self.low_rate_connections_per_s >= self.high_rate_connections_per_s:
+            raise ValueError("低速测试必须低于高速测试")
+        if type(self.mitigation_hard_timeout_s) is not int or not 1 <= self.mitigation_hard_timeout_s <= 65535:
+            raise ValueError("mitigation hard_timeout 必须为 1..65535 秒")
+        host_ip(self.target_source_host)
+        host_ip(self.target_destination_host)
+        if self.target_source_host == self.target_destination_host or type(self.target_protocol) is not int or self.target_protocol != TCP_PROTOCOL:
+            raise ValueError("IDS 目标必须是不同主机间的 TCP")
+
+
+IDS_SETTINGS = IDSConfig()

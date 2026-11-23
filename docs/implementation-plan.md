@@ -1,8 +1,8 @@
 # Implementation plan and requirements traceability
 
-Current authorized scope is **Phase 3 only**. Phases 1-3 network construction,
-policy/controller, traffic/server and monitoring are implemented and locally tested,
-with real Ubuntu validation pending. Tasks 4-5 remain unimplemented. This document does not authorize
+Current authorized scope is **Phase 4 only**. Phases 1-4 network construction,
+policy/controller, traffic/server/monitoring and IDS/mitigation are implemented and
+locally tested, with real Ubuntu validation pending. Task 5 remains unimplemented. This document does not authorize
 later phases. Review the completed phase, its evidence and
 remaining limitations, then obtain explicit user approval before each new phase.
 
@@ -102,15 +102,21 @@ contract; the original historical audit and prior phase records are unchanged.
 
 ## Phase 4 - Task 4 IDS and automatic mitigation
 
-- **Objectives:** new five-tuple rate detection with Packet_In plus stats, high-priority DROP, legitimate-host continuity, finite recovery and security_events.csv.
-- **Files:** Codes/flow_tracker.py, controller.py, monitoring.py integration and config.py; traffic-generator adjustments only within this approved scope; focused tracker/mitigation tests.
-- **Scope:** directional complete TCP keys, source ingress/run dedup, interval windows and strict threshold comparison, stats confirmation, timestamped alerts, mitigation state/deadline and timeout handling, log recording. Select and justify interval/threshold rather than importing invented source values.
-- **Dependencies:** explicit approval, Phase 3; resolve tuple reuse, polling/idle interaction, priority hierarchy, and finite hard deadline with idle5 (C-05 through C-09/C-13).
-- **Acceptance:** repeats/multi-switch/stat replies do not inflate rate; distinct source ports do count; equality does not exceed threshold; only detected source to h7 blocked; idle5 applied; deadline cannot extend indefinitely. Full acceptance requires all nine p.5 evidence items and chosen parameter justification.
-- **Deliverables:** pure tracker and controller integration, tests, genuine future alerts/security CSV and mitigation/recovery evidence.
-- **Local tests:** boundary windows, independent source counts, retransmissions, reverse keys, duplicate switches, stats confirmation, expired-rule recreation, explicit tracker reset, stale callbacks, deadline-limited reinstall and priorities. These test design behavior, not actual switches.
-- **Pending Ubuntu:** warm/cold flow-table observation, low-rate no alert, high-rate alert, displayed rate/threshold, actual high-priority DROP, h8 blocked, legitimate h7 access, automatic h8 restoration, security_events.csv. Validate stats arrival and timeout assumptions.
-- **Exclusions:** five-run quantitative claims and final report evidence that was not measured; no expansion into unrelated IDS features.
+**Status: implemented and locally tested; Ubuntu validation pending.** Phase 3
+baseline d8194ce is pushed/synchronized; 152 existing tests remain passing. Two new
+IDS test modules cover key/lifecycle/windows and controller/cookie/Barrier/recovery.
+Only required fake API/flags and forwarding role-mask assertion changed in the
+old controller test helper; all other existing assertions/source behavior retained.
+
+- **Objectives:** initial-SYN candidates plus source-ingress statistics-confirmed generations, strict rate threshold, scoped DROP, finite event-driven recovery and security_events.csv.
+- **Files:** Codes/flow_tracker.py, required controller.py/config.py additions, tests/test_flow_tracker.py, tests/test_ids_controller.py, required test_controller.py API support and relevant docs. Monitoring/traffic/server code unchanged.
+- **Scope:** complete directional keys; canonical h8 ingress; current installation cookies and FlowRemoved generations; fixed half-open W5 windows with poll+reply grace3; unique confirmations/W; threshold5; initial low1/high10 connection rates; DROP priority200/idle5/hard15; same-DP Barrier correlation; no duplicate actions/timer reset; actual earliest timeout removal/recovery.
+- **Dependencies:** current approval and clean synchronized Phase 3. F-03/04/06 have explicit local implementations; F-05 controller/probe producer ownership and event IDs are frozen as a contract, with actual Task 5 probe implementation still deferred. All defaults require native calibration.
+- **Acceptance:** repeated Packet_In/statistics/downstream copies do not inflate counts; only complete ingress stats count candidates; equality does not exceed threshold; FlowRemoved enables a fresh generation; only h8-h7 TCP blocked; actual idle/hard event clears state. No fixed15-second reinstall policy: this supersedes Phase 0's proposal under the current request.
+- **Deliverables:** tracker/controller/config/tests/docs; real alert CSV generated only by actual runtime detections, not local fixtures. Local CSV tests use temporary directories only.
+- **Local tests:** all five key fields, invalid input, initial SYN, active dedup/reuse/removal, fixed boundaries/grace/late/out-of-order confirmation, empty/low/equal/high windows; cookie/current-connection/XID association, multipart completion, errors, uncertain sends, duplicate actions, idle/hard/stale removal, protected traffic and CSV lifecycle.
+- **Pending Ubuntu:** native Ryu codec/flags/Barrier/FlowRemoved; warm/cold observation and source-port availability; low/no alert, high/confirmed alert and rate display; actual scoped DROP/h8 blocking/legitimate continuity/recovery; current-connection/timeout/error behavior and genuine security CSV. Barrier is ordered processing evidence; actual failed-packet evidence remains a separate probe.
+- **Exclusions:** no Task 5 orchestration, actual security experiment, performance values/five runs or fabricated evidence. Stop after this phase's commit/push.
 
 ## Phase 5 - Task 5 integration and five-run evaluation
 
@@ -150,6 +156,9 @@ separate records in the local log.
 Phase 3 changes only T3 rows from the Phase 2 matrix: T3-01..T3-12 are IMPLEMENTED /
 LOCALLY TESTED / UBUNTU VALIDATION PENDING; T3-13/14 actual evidence/report discussion
 remain pending. No Task 3 runtime requirement is marked VERIFIED.
+Phase 4 changes only T4 rows from the Phase 3 matrix; implementations and local
+unit results do not mark real IDS operation VERIFIED. T4-13/14/16 actual evidence
+and report discussion remain pending; T4-15 CSV code is locally tested only.
 Future status vocabulary: NOT STARTED, PLANNED, IMPLEMENTED, LOCALLY TESTED,
 UBUNTU VALIDATION PENDING, VERIFIED. Local tests and Ubuntu evidence remain
 separate even if both are present.
@@ -213,22 +222,22 @@ always means a future real test, not a completed action.
 
 | ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
 |---|---|---|---|---|---|---|
-| T4-01 | Use Packet_In together with Task 3 OpenFlow stats | p.4 Task 4 opening | controller.py; monitoring.py; flow_tracker.py | Event/stat reconciliation unit checks; Ubuntu trace | PLANNED | NOT STARTED |
-| T4-02 | TCP flow key: source IP, destination IP, source TCP port, destination TCP port, transport protocol | p.4 five-tuple list | flow_tracker.py / TCP key | Each field distinguishes keys; live parsed examples | PLANNED | NOT STARTED |
-| T4-03 | h8 makes multiple distinct TCP connection attempts to h7 | p.4 security experiment | traffic_generator.py / run_high_rate_tcp | Actual distinct source-port/five-tuple evidence | PLANNED | NOT STARTED |
-| T4-04 | Configurable monitoring interval; newly observed flow count per interval | p.4 opening / item 1 | config.py; flow_tracker.py / record_packet_in | Window/dedup unit cases; actual interval counts | PLANNED | NOT STARTED |
-| T4-05 | Calculate new-flow creation rate in new flows per second | p.4 item 2 / threshold paragraph | flow_tracker.py / calculate_rate | Count / actual elapsed seconds; live rate | PLANNED | NOT STARTED |
-| T4-06 | Configurable threshold; suspicious when rate exceeds it | p.4 threshold paragraph / item 3 | config.py; controller.py / compare | Below/equal/above unit checks; display actual threshold | PLANNED | NOT STARTED |
-| T4-07 | Detect abnormal high-rate h8 traffic | p.4 item 4 | controller.py / IDS | Actual h8 high-rate alert | PLANNED | NOT STARTED |
-| T4-08 | Alert includes timestamp, source host/IP, measured rate, threshold | p.4 item 5 | controller.py / security alert | Required alert fields in real log | PLANNED | NOT STARTED |
-| T4-09 | High-priority OpenFlow DROP prevents detected traffic reaching h7 | p.4 item 6 | controller.py / mitigation | Live priority/match dump and blocked h8-h7 probe | PLANNED | NOT STARTED |
-| T4-10 | Legitimate hosts continue communicating with h7 | p.4 item 7 | controller.py / scoped DROP | At least one simultaneous legitimate-host probe | PLANNED | NOT STARTED |
-| T4-11 | Finite mitigation timeout; automatic h8 restoration | p.4 item 8 | controller.py / mitigation deadline | Actual expiry and restored h8-h7 access | PLANNED | NOT STARTED |
-| T4-12 | Low-rate h8 does not trigger alert | p.5 Deliverables | traffic_generator.py; controller.py | Real low-rate run and no-alert observation window | PLANNED | NOT STARTED |
-| T4-13 | Evidence of high-rate detection, rate, threshold, alert and high-priority DROP | p.5 Deliverables | controller.py; monitoring.py / security records | Correlated real logs and flow dump | PLANNED | NOT STARTED |
-| T4-14 | Evidence of h8 blocking, legitimate continuity and post-timeout h8 recovery | p.5 Deliverables | experiment.py / functional verification | Timestamped before/during/after probes | PLANNED | NOT STARTED |
-| T4-15 | Generated security_events.csv | p.5 Deliverables | controller.py / security CSV | Actual parseable event log with provenance | PLANNED | NOT STARTED |
-| T4-16 | Explain and justify monitoring interval and threshold in report | p.5 paragraph after Deliverables | Report/Report_Coursework_II.pdf / design/results | Justification against real low/high-rate observations | PLANNED | NOT STARTED |
+| T4-01 | Use Packet_In together with Task 3 OpenFlow stats | p.4 Task 4 opening | controller.py; monitoring.py; flow_tracker.py | Initial SYN candidates plus accepted complete ingress multipart stats locally tested; native event reconciliation pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-02 | TCP flow key: source IP, destination IP, source TCP port, destination TCP port, transport protocol | p.4 five-tuple list | flow_tracker.py / TCP key | All five immutable/hashable/canonical key fields and invalid values locally tested; actual decoded examples pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-03 | h8 makes multiple distinct TCP connection attempts to h7 | p.4 security experiment | traffic_generator.py / run_high_rate_tcp | Existing distinct-source-port generator retained; tuple/generation counting locally tested; actual h8 traffic evidence pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-04 | Configurable monitoring interval; newly observed flow count per interval | p.4 opening / item 1 | config.py; flow_tracker.py / record_packet_in | Fixed W5 half-open windows, empty/boundary/grace/late/out-of-order cases locally tested; calibration pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-05 | Calculate new-flow creation rate in new flows per second | p.4 item 2 / threshold paragraph | flow_tracker.py / calculate_rate | Confirmed unique generations divided by fixed W, not grace/confirmation delay; independent local numeric oracles passed | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-06 | Configurable threshold; suspicious when rate exceeds it | p.4 threshold paragraph / item 3 | config.py; controller.py / compare | Configurable initial threshold5; low/equal/strictly-above comparisons locally tested; not experimentally validated | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-07 | Detect abnormal high-rate h8 traffic | p.4 item 4 | controller.py / IDS | 50 confirmed generations/5s ->10flows/s triggers one local simulated action; real h8 detection pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-08 | Alert includes timestamp, source host/IP, measured rate, threshold | p.4 item 5 | controller.py / security alert | Event/source/destination/rate/threshold/W/ingress/UTC and monotonic fields locally checked; real alert pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-09 | High-priority OpenFlow DROP prevents detected traffic reaching h7 | p.4 item 6 | controller.py / mitigation | Exact IPv4/TCP/h8/h7 DROP, priority200, idle5/hard15, current-DP Barrier/XID and error tests passed; native blocking pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-10 | Legitimate hosts continue communicating with h7 | p.4 item 7 | controller.py / scoped DROP | h1/h3/h5 and unrelated h8/ARP/ICMP forwarding unit-tested with active mitigation; actual concurrent probes pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-11 | Finite mitigation timeout; automatic h8 restoration | p.4 item 8 | controller.py / mitigation deadline | FlowRemoved idle/hard recovery, stale callbacks and complete post-install absence cleanup locally tested; actual expiry/reachability pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-12 | Low-rate h8 does not trigger alert | p.5 Deliverables | traffic_generator.py; controller.py | 1flow/s and equality5flow/s no-alert unit cases passed; actual low-rate experiment pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-13 | Evidence of high-rate detection, rate, threshold, alert and high-priority DROP | p.5 Deliverables | controller.py; monitoring.py / security records | Real correlated detection/rule/Barrier/flow-table evidence still required; no security experiment executed | PLANNED | UBUNTU VALIDATION PENDING |
+| T4-14 | Evidence of h8 blocking, legitimate continuity and post-timeout h8 recovery | p.5 Deliverables | experiment.py / functional verification | Real before/during/after h8 and legitimate probes remain future Ubuntu/Task 5 work; no fabricated observations | PLANNED | UBUNTU VALIDATION PENDING |
+| T4-15 | Generated security_events.csv | p.5 Deliverables | controller.py / security CSV | UTF-8 header/tail/append/UTC/monotonic/lifecycle CSV locally tested only in temp; genuine alert log pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T4-16 | Explain and justify monitoring interval and threshold in report | p.5 paragraph after Deliverables | Report/Report_Coursework_II.pdf / design/results | W5/threshold5/low1/high10/hard15 explicitly initial engineering defaults; final report justification needs real calibration | PLANNED | UBUNTU VALIDATION PENDING |
 
 ### Task 5 - System Integration and Performance Evaluation
 

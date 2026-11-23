@@ -2,7 +2,7 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 0 completed. Phases 1-3 local implementation completed;
+**CURRENT STATUS: Phase 0 completed. Phases 1-4 local implementation completed;
 Ubuntu integration pending.**
 
 **CURRENT ENVIRONMENT: Windows local development only.**
@@ -11,11 +11,12 @@ config.py/topology.py implement Task 1; policy.py/controller.py implement Task 2
 IPv4 policies and the Ryu OpenFlow 1.3 learning switch. Config, topology and policy
 import without network libraries. The real controller requires Ryu; Windows tests
 load it using test-only API/parsed-header stubs. Task 3 traffic/server/monitoring
-uses the standard library and namespace adapters. All 152 local tests pass.
-Task 4 flow_tracker and Task 5 experiment remain docstring-only skeletons.
+uses the standard library and namespace adapters. Task 4 adds pure flow tracking,
+confirmed-generation IDS and scoped automatic mitigation. All 207 local tests pass.
+Task 5 experiment remains a docstring-only skeleton.
 Not yet completed: actual Mininet deployment, Ryu runtime validation,
 OpenFlow integration, real IDS experiments and performance measurements. No real
-network functionality has passed testing. Phase 4 requires explicit user approval.
+network functionality has passed testing. Task 5 requires explicit user approval.
 
 ## Purpose and authoritative specification
 
@@ -67,15 +68,16 @@ no additional third-party package is assumed or authorized.
 | Required module | Planned responsibility |
 |---|---|
 | `topology.py` | Implemented/local fake tests: Task 1 network construction, separate start/stop, lazy CLI; Ubuntu pending |
-| `controller.py` | Task 2 behavior plus one cooperative Task 3 stats poller and reply handlers; local stub tests only; IDS deferred |
+| `controller.py` | Tasks 2-4 forwarding, one stats/IDS scheduler, scoped mitigation/Barrier/FlowRemoved/security CSV; local stub tests only |
 | `traffic_generator.py` | Implemented ICMP, persistent TCP, configurable distinct-port h8-to-h7 attempts; namespace workers |
 | `monitoring.py` | Implemented multipart flow/port collection, reset-aware counters, CSV and offline labeled SVGs |
 | `experiment.py` | Task 5 integration, functional checks, five independent runs and averages |
 
 Auxiliary modules are engineering organization: `config.py` implements frozen
-Task 1 dataclasses, NETWORK_CONFIG/validation, Task 2 settings and Task 3 defaults;
+Task 1 dataclasses, NETWORK_CONFIG/validation, Task 2 settings, Task 3 defaults and
+Task 4 IDSConfig;
 `policy.py` implements pure PolicyAction/PolicyDecision/check_policy; `flow_tracker.py`
-will own directional five-tuples, deduplication, and rate windows; `tcp_server.py`
+implements immutable keys, SYN/statistics confirmation, generations and fixed windows; `tcp_server.py`
 implements the h7 TCP service; `__init__.py` enables package organization. All additional
 submitted files must be described in the final report (p.6).
 
@@ -110,6 +112,8 @@ CSI201_CW2/
 |   |-- test_traffic_generator.py
 |   |-- test_tcp_server.py
 |   |-- test_monitoring.py
+|   |-- test_flow_tracker.py
+|   |-- test_ids_controller.py
 |   `-- test_topology_config.py
 |-- docs/
 |   |-- reference/Coursework_II.pdf
@@ -135,7 +139,7 @@ evidence needed to execute and assess the coursework.
 | 1 | Task 1 configuration and Mininet topology | Locally completed; Ubuntu validation pending |
 | 2 | Task 2 Ryu learning and enterprise policies | Locally completed; Ubuntu validation pending |
 | 3 | Task 3 traffic generation and monitoring | Locally completed; Ubuntu validation pending |
-| 4 | Task 4 IDS, mitigation, recovery | Explicit approval required |
+| 4 | Task 4 IDS, mitigation, recovery | Locally completed; Ubuntu validation pending |
 | 5 | Task 5 integration and five-run evaluation | Explicit approval required |
 | 6 | Complete local code review and validation | Explicit approval required |
 
@@ -144,13 +148,13 @@ the full requirements traceability matrix (RTM), submission rules, and unresolve
 issues. See [architecture.md](docs/architecture.md) for design/risk decisions and
 [interface-contracts.md](docs/interface-contracts.md) for proposed public interfaces
 and schemas. config/topology/policy/Task 2 controller contracts are implemented;
-Task 3 APIs are implemented as documented; Task 4-5 APIs remain designs.
+Task 3-4 APIs are implemented as documented; Task 5 APIs remain designs.
 
-Windows checks use compileall and standard-library unittest. The current 152 tests
+Windows checks use compileall and standard-library unittest. The current 207 tests
 cover independently transcribed source values, invalid configuration, dependency
 injection, API arguments, inventory/failure cleanup, pure policies and controller
 matching/buffers/MAC/disconnection behavior, traffic/server lifecycle and monitoring.
-Tracking/IDS/performance timing remain deferred. Adapter fakes cannot
+Tracking/IDS are locally tested; actual security/performance timing remains pending. Adapter fakes cannot
 prove actual OpenFlow behavior.
 
 ```powershell
@@ -247,7 +251,8 @@ Controller monitoring uses one cooperative hub task with a 2 s poll interval and
 1 s reply deadline, both configurable in frozen MonitoringSettings. Required
 s1-s3/host-port rosters come from original config, independently of connections.
 XID/DPID/kind correlate multipart replies; partial/late/missing samples are flagged.
-Task 2 policy/learning/matching and idle5 rules remain in place; no IDS is added.
+Task 2 policy/learning/matching and idle5 rules remain in place. This records the
+Phase 3 boundary; Phase 4 now adds the IDS behavior below.
 
 At runtime only, the single controller writer creates/appends these UTF-8 CSVs
 under Codes/results; no genuine result files have been created locally:
@@ -278,6 +283,73 @@ active_flows.svg plots complete network entry counts; traffic_volume.svg plots
 separate switch host-ingress Mbps. Gaps break lines and real zero stays zero.
 No graph uses fake fallback data. Test CSV/SVG fixtures and their rendered visual
 review were temporary and removed. See [Phase 3 validation](docs/local-validation-log.md#m-phase-3-local-validation).
+
+## Task 4 IDS, mitigation and recovery
+
+All behavior below is **implemented and locally tested only**; no real security
+experiment, mitigation or calibrated threshold has been claimed. IDSConfig initial
+settings are W=5 s, threshold=5 confirmed new generations/s, low=1 connection/s,
+high=10 connections/s and hard timeout=15 s, targeting h8->h7 TCP. These are initial
+engineering values, not coursework-mandated or experimentally validated values.
+Task 3's default50 connections/s remains unchanged; Task 4 callers explicitly use
+IDS_SETTINGS rates. Separate clean runs are needed to interpret low/high results
+and avoid silently treating source-port/TIME_WAIT failures as achieved traffic.
+
+A canonical s3/port4 initial SYN creates a candidate. Only accepted complete flow
+statistics matching its own forwarding cookie confirms it. Repeated Packet_In,
+retransmissions, repeated polls and downstream switch copies do not add counts.
+Half-open W5 windows use the initial SYN time, with existing poll2+reply1=3 s of
+confirmation grace; rate=count/W, strictly >threshold. Delayed confirmation at or
+after end+grace is recorded as late and does not rewrite published rates. An
+unconfirmed generation is not assumed successful. Removal retires its active
+state; a bounded retired candidate can still be confirmed by an old request's
+late snapshot before grace closes, without affecting a newer generation.
+
+Same tuple reused while its old match remains active is not reliably observable.
+Only actual current-installation FlowRemoved allows a later SYN generation;
+FIN/RST alone does not. Continue using distinct source ports in the generator.
+Per-install cookies reject stale statistics/removal after reinstallation/reuse.
+MAC movement deletes forwarding-role cookies only, preserving table-miss/policy/
+mitigation. All three switches remain monitored for Task 3.
+
+A suspicious window emits one structured ALERT and installs only h8->h7 IPv4/TCP
+DROP on source ingress. Priority200 > policy100 > forwarding10 > table-miss0.
+idle5 and hard15 both apply; the earliest actual removal recovers access. DROP is
+not repeatedly reinstalled to fill15 seconds. Active/pending/uncertain mitigation
+also suppresses matching Packet_Out; h1-h5 and h8's unrelated destinations,
+ARP/ICMP and unchanged Task 2 policies retain their behavior.
+
+Flow_Mod then same-datapath Barrier use associated XIDs/event/cookie. Barrier Reply
+records ordered installation confirmation, not a failed-packet observation. Duplicate
+crossings do not create another alert/DROP or reset timestamps/timeouts. Flow_Mod
+rejection, uncertain sends, Barrier errors, disconnection and stale events have
+explicit states. FlowRemoved records controller receive time, reason and switch
+rule duration; actual precise switch expiry is not fabricated. If its callback is
+missing, a complete post-install request proving cookie absence can clear stale
+state with an ABSENT observation and no invented removal timestamp.
+
+For later authorized course-VM tests, reuse the Task 3 h7 server and pass the initial
+IDS rates explicitly in separate runs, for example in Mininet CLI:
+
+```text
+mininet> px from Codes.config import IDS_SETTINGS
+mininet> py run_high_rate_tcp(net.get('h8'), connection_rate_per_s=IDS_SETTINGS.low_rate_connections_per_s, duration_s=10)
+mininet> py run_high_rate_tcp(net.get('h8'), connection_rate_per_s=IDS_SETTINGS.high_rate_connections_per_s, duration_s=10)
+```
+
+The examples require the existing imports/server from Task 3 and have **not been
+run here**. Inspect achieved rates/confirmation coverage, align measurement windows,
+then calibrate W/threshold/durations. Stop abnormal traffic before the recovery
+demonstration. Continued new abnormal connections after recovery may alert again.
+
+Only real runtime detections create Codes/results/security_events.csv. Its ALERT
+rows contain event/time/source/destination/rate/threshold/W/ingress; lifecycle rows
+share run/event/cookie and preserve request/Barrier/removal/error timings. Missing
+optional times are blank. The existing single writer flushes records; no extra
+scheduler or fake low-rate alert rows. Exact schema/state/API and the four historical
+audit-risk resolutions are in [interface-contracts.md](docs/interface-contracts.md).
+Future Task 5 owns actual traffic onset/probe observations separately; no Task 5
+or five-run metric has been implemented. See [Phase 4 validation](docs/local-validation-log.md#n-phase-4-local-validation).
 
 Future approved Ubuntu validation must use the course VM. First inventory its
 Python/Ryu/Mininet/OVS and plotting tools without installing packages. Then capture

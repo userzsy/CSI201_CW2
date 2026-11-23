@@ -1,8 +1,8 @@
-# Local validation log - Phases 0, 1, 2 and 3
+# Local validation log - Phases 0, 1, 2, 3 and 4
 
 Sections A-J and the original handoff inventory below are the preserved historical
-Phase 0 record. Phase 1 results are preserved in section K; current Phase 2 results
-are preserved in section L; current Phase 3 results are appended in section M.
+Phase 0 record. Phase 1 results are preserved in section K, Phase 2 in section L,
+Phase 3 in section M, and current Phase 4 results are appended in section N.
 Older skeleton/status/stop instructions describe their
 historical boundary rather than the subsequently authorized phase.
 
@@ -463,3 +463,127 @@ behavior; CSV provenance, resets/reconnects and real-data graphs; Task 2 policy/
 idle5/table-miss regression and runtime evidence. No real traffic or statistics
 were generated locally, and no runtime functionality is marked VERIFIED.
 **Stop after Phase 3 commit/push; wait for the next instruction before Task 4/5.**
+
+## N. Phase 4 local validation
+
+Date: **2026-11-23**, Asia/Shanghai. User explicitly authorized Task 4 tracker,
+IDS/mitigation, required controller/config/tests/docs, the named commit and push.
+Task 5 remains unauthorized/unimplemented. This section is sealed before commit;
+final hash and push result are reported in the session handoff.
+
+### Preflight and source review
+
+Working tree initially clean, branch main, expected origin
+https://github.com/userzsy/CSI201_CW2.git; HEAD, origin/main and remote main all
+matched Phase 3 `d8194ce789987381c0b9da7ff17482800f17ee2f`. Fresh existing suite:
+**152 passed**, 0.885 seconds. Previous local phases and pushed history were
+verified; their real Ubuntu validation remains pending, not silently relabeled.
+Existing code/tests, project instructions/docs, audit F-03..06 and source PDF
+pp.4-5/8 were reviewed; PDF p.5 was rendered in memory and visually inspected.
+
+Primary API review used the
+[Ryu OpenFlow 1.3 reference](https://ryu.readthedocs.io/en/latest/ofproto_v1_3_ref.html),
+[OpenFlow constants source](https://github.com/faucetsdn/ryu/blob/master/ryu/ofproto/ofproto_v1_3.py)
+and [Datapath XID/send implementation](https://github.com/faucetsdn/ryu/blob/master/ryu/controller/controller.py).
+These support flag/message/correlation choices, not native Ryu compatibility proof.
+No package, VM, WSL, Docker, OS setting or real network security experiment was used.
+
+### Implemented decisions and local cases
+
+IDSConfig defaults exactly follow this phase's requested initial engineering
+values: W5 s, threshold5 new flows/s, low1/high10 connections/s, hard15 s,
+h8/h7/TCP. They are not PDF-mandated or experimentally validated. Existing Task 3
+traffic defaults/settings are unchanged; the IDS test rates are explicit arguments.
+
+Initial SYN at source-configured ingress s3/port4 creates only a candidate.
+Complete accepted current-cookie flow stats confirm a generation once, never a
+downstream sum or an extra per-poll count. Fixed [start,end) windows attribute by
+SYN time; poll2+reply1 grace3 s allows confirmation before end+grace. Rate divides
+by W5, not8 seconds, and comparison is strictly greater. Late/boundary confirmations
+cannot revise closed results. Actual current-installation FlowRemoved retires the
+active generation and allows new SYN reuse. An unconfirmed retired candidate may
+retain bounded metadata for a pre-removal request's late snapshot within grace;
+it cannot confirm a newer generation and is released on confirmation/window close.
+Active-match tuple reuse remains unobservable, so distinct generator ports remain
+mandatory. FIN/RST alone does not retire an OpenFlow observation generation.
+
+Session32/installation24/role8 cookies correlate current entries and stale events.
+MAC-move deletes now select forwarding role1 with mask0xff, protecting table-miss0,
+policy2 and mitigation3. DROP priority200 > policy100 > forwarding10 > table-miss0.
+The mitigation match is only IPv4/TCP/h8/h7; idle5 and hard15 both apply, with
+SEND_FLOW_REM. Current FlowRemoved records receive time/reason/switch duration and
+recovers immediately, even before15 seconds. No fixed-deadline reinstallation.
+Active/pending/uncertain state also prevents target Packet_Out bypass.
+
+One active event preserves detection/install times; repeated thresholds do not
+re-alert/reinstall/reset. Flow_Mod then same-DP Barrier associates XIDs; only its
+current reply records ordered confirmation. Known rejection, uncertain queue/send,
+Barrier error, disconnect, stale callbacks and complete post-install absence have
+explicit handling. ABSENT records observation with empty expiry, not invented
+FlowRemoved timing. Barrier is not end-to-end packet-failure evidence.
+
+security_events.csv is created only for actual runtime events. Local tests use
+temporary directories only, one ALERT row plus typed correlated lifecycle rows;
+UTC timestamps/monotonic times/required source/rate/threshold/W/DPID fields and
+optional request/Barrier/removal/error fields are checked. No real alert/result
+file was created in Codes/results. The existing poll writer handles security
+rows; handlers only queue snapshots, stop ends framework handlers before flushing.
+
+| Check ID | Local check | Result / boundary |
+|---|---|---|
+| P4-KEY | All five identity fields, immutable/hashable/directional representation, IPv4/port/protocol validation | Passed; pure dataclass, no Ryu dependency |
+| P4-TRACK | Initial SYN, candidate vs confirmed, repeated packets/stats, target/ingress filtering, current/old generations, removal/reuse and retired delayed snapshot | 24 tracker tests passed; only complete ingress statistics confirm |
+| P4-WINDOW | Empty/low/equal/above, half-open boundaries, fixed divisor, delayed/late/out-of-order events, reset/suppression | Independent expected counts/rates passed; no actual calibrated traffic rate |
+| P4-CONTROLLER | Real handler code with fake Ryu/datapaths/parsed packets; exact rules, cookies, multipart/XID validation, buffered forwarding, stale events | 31 IDS controller tests passed; not a real codec/event-loop/switch test |
+| P4-MITIGATE | Scope/priority/idle/hard/flags, Flow_Mod->Barrier, duplicate prevention, errors/send False, idle/hard removal/recovery, late old callbacks/absence/disconnect | Passed with fake messages/time only; no successful real mitigation claimed |
+| P4-CONTINUITY | h1/h3/h5 and h8 unrelated destination/ARP/ICMP, unchanged h6 denial and buffer0 | Passed handler-path assertions; actual simultaneous host communication pending |
+| P4-CSV | Required fields, UTC timezone, monotonic correlation, typed lifecycle, one header, safe append, bad-header/tail rejection, no file with no alert | Passed in auto-cleaned temporary directories; no synthetic coursework evidence retained |
+| P4-STATIC | Chinese module/class/function docs, annotations, referenced names, centralized addresses and prior config AST | 191 documented definitions /165 function return annotations across six Python files; globals resolve with test-only Ryu surface; no IP/MAC duplication |
+| P4-REGRESSION | All existing tests; unchanged topology/policy/traffic/server/monitoring and exact forwarding-match function | 152 previous tests retained; old controller helper adds only needed API/flags and forwarding-role mask expectation |
+| P4-RTM | Compare Phase 3 matrix | 94 IDs retained; only16 T4 rows updated; requirement/page/component cells and all other rows preserved; no Task 4 VERIFIED |
+
+One first 203-test run failed because the new continuity fixture assigned h1 and
+h8 to the same s3 input port, correctly triggering existing same-ingress suppression.
+The fixture was corrected to the actual s3 uplink1 for legitimate remote hosts
+(and h6 port2), without weakening assertions or changing forwarding behavior.
+Subsequent full runs passed203/204 and finally207 methods as queue-failure and
+retired-confirmation cases were added. No failed test was ignored.
+
+### Final validation and protected scope
+
+Existing bundled Python **3.12.14** from section K, Windows. PATH and UTF-8 output
+settings are process-local only. Canonical final checks:
+
+```powershell
+python --version
+python -m compileall -q Codes tests
+python -m unittest discover -s tests -v
+```
+
+Final canonical run: Python3.12.14; compileall **exit0**; verbose unittest **exit0**,
+**207 passed, 0 failures, 0 errors, 0 skips**, **1.470 seconds**. The suite contains
+**152 prior +24 flow tracker +31 IDS controller**. Local fakes do not
+validate wire bytes, event ordering, barrier installation, actual idle/hard expiry
+or real packet reachability. No Ryu/Mininet/OVS installation or real network action.
+
+Modified: AGENTS.md; Codes/config.py, controller.py, flow_tracker.py;
+tests/test_controller.py; README.md; docs/architecture.md, interface-contracts.md,
+implementation-plan.md and this log. Created: tests/test_flow_tracker.py and
+tests/test_ids_controller.py. Original PDF/historical audit and prior phases'
+protected sources remain unchanged. Only relevant Task 4 RTM statuses changed.
+No actual security CSV/graph, temporary fixture, cache or credential is staged.
+
+Audit F-03 lifecycle, F-04 state/idempotency and F-06 ingress/required-roster risks
+have explicit local implementations/tests. F-05 attribution is frozen: controller
+owns alert/request/Barrier/removal CSV, while future experiment owns actual onset/
+probe observations separately, joined by run/event/cookie and same-clock times.
+No controller-side fake mitigation_observed event or Task 5 probe is implemented.
+Thus contracts are resolved locally, while actual proof remains pending.
+
+Pending supplied Ubuntu: installed-version/API/codec/flags checks; actual SYN and
+current-cookie multipart coverage; low1/high10 calibration and threshold/interval
+justification; real high-priority scoped DROP/Barrier/FlowRemoved/timeout ordering;
+h8 blocking and legitimate continuity; stopping abnormal traffic before observed
+recovery; genuine security CSV/flow dumps and lost/error/reconnect behavior. Barrier
+latency is an ordered-installation marker, not fabricated packet-probe timing.
+**Stop after Phase 4 commit/push. Do not implement Task 5.**

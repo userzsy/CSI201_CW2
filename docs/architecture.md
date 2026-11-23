@@ -1,8 +1,8 @@
-# NetGuardian architecture - Phase 0 design with Phase 1-3 implementation
+# NetGuardian architecture - Phase 0 design with Phase 1-4 implementation
 
-Phases 1-3 implement network config/topology, policies, the Ryu app, traffic/server
-and monitoring; local contracts are recorded in section B. Task 4-5 behavior remains a design
-proposal. All real Ubuntu network validation is pending. The original
+Phases 1-4 implement network/topology, policy/Ryu app, traffic/server/monitoring
+and IDS/mitigation; local contracts are recorded in section B. Task 5 remains a
+design proposal. All real Ubuntu network validation is pending. The original
 [PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
 coursework requirement; **B** denotes a proposed engineering decision; **C** denotes
 an unresolved issue. Page references use physical/printed PDF pages, 1-11.
@@ -46,13 +46,13 @@ locally tested, supported by Task 4's test needs. Real access remains unverified
 | Module | Responsibility | Planned collaborators / boundary |
 |---|---|---|
 | `topology.py` | Implemented: Mininet construction and separate start/stop lifecycle (Task 1); locally tested with fakes | config; returns a built, NOT started network; experiment later calls start_network; imports stay lazy |
-| `controller.py` | Task 2 plus Task 3 single cooperative stats poller and flow/port reply adapters; local API-stub tests only | config/policy/monitoring; sole datapath/event owner; IDS/mitigation unimplemented |
+| `controller.py` | Task 2 plus Task 3 single cooperative stats poller and flow/port reply adapters; local API-stub tests only | config/policy/monitoring; sole datapath/event owner; Task 4 tracker/mitigation/events integrated; Task 5 deferred |
 | `traffic_generator.py` | Implemented ICMP, persistent TCP and distinct-source-port TCP | config; bounded Host.popen argv workers in source namespace; TCP server receives line-framed messages |
 | `monitoring.py` | Implemented multipart assembly, flow/port CSV, interval summaries and standard-library SVG | controller supplies correlated requests/replies; fixed required roster; reset-aware host-ingress deltas |
 | `experiment.py` | Start/verify/measure/collect/clean up; five independent runs (Task 5) | config, topology, traffic_generator, tcp_server, completed monitoring outputs; manages controller subprocess |
 | `config.py` | Unchanged Task 1 data/validator and Task 2 settings; appended Task 3 frozen settings and host_ip resolver | all implemented modules/tests; no Ryu or Mininet import |
 | `policy.py` | Implemented pure PolicyAction/PolicyDecision/check_policy | resolves IPv4 hosts from config; no Ryu/Mininet import or OpenFlow construction |
-| `flow_tracker.py` | Pure directional TCP keys, run-scoped dedup, first-seen windows and statistics confirmation | controller; no network I/O |
+| `flow_tracker.py` | Implemented immutable TCP keys, generation lifecycle, SYN candidates/statistics confirmation and fixed-window rates | controller; pure Python, no Ryu/I/O |
 | `tcp_server.py` | Implemented h7 line-framed standard-library TCP service, per-client threads and explicit start/stop | Host.popen process readiness; traffic clients; no real local sockets tested |
 
 ### Phase 1 contracts and current validation boundary
@@ -65,7 +65,7 @@ is a bare IPv4 address. validate_network_config checks structures, unique names,
 normalized IP/MAC identity, IPv4 prefixes, MAC/DPID syntax, attachments, endpoints,
 undirected duplicate/self links, switch ports, controller and OpenFlow13 before
 any allocation. This records Phase 1; Phase 2 adds only the policy/rule constants
-below. Phase 3 adds the settings described below; IDS/experiment parameters remain absent.
+below. Phase 3 settings remain; Phase 4 appends initial IDS settings below. Task 5 parameters remain absent.
 
 DPIDs are 16 lowercase hex digits: s1=0000000000000001,
 s2=0000000000000002, s3=0000000000000003. Each switch's positive ports are
@@ -216,6 +216,52 @@ only when all three required interval rows are COMPLETE. Missing data breaks
 lines; true zero remains zero. Both labeled SVGs read existing CSV and select one
 run; unit fixtures stay temporary. Exact schemas/APIs are in interface-contracts.
 
+### Phase 4 implementation and audit-risk closure
+
+IDSConfig initial values are W5 s, threshold5 confirmed new flows/s, low1/high10
+connection attempts/s, hard15 s, source h8/destination h7/TCP6. These are requested
+engineering starting values, uncalibrated and not PDF-prescribed. Task 3 defaults
+remain intact; pass IDS low/high rates explicitly to run_high_rate_tcp. Stop the
+abnormal generator before demonstrating timeout recovery; new abnormal traffic
+continuing after recovery can legitimately trigger another event.
+
+F-03 lifecycle is now specified/locally tested: candidate -> stats-confirmed
+active generation -> actual current-installation FlowRemoved retirement. A fresh
+installation cookie is session32/serial24/role8; replacement of one generation's
+forwarding entry replaces its cookie mapping so old stats/removal cannot affect
+its current installation or a newer generation. MAC-move deletes use low-byte
+forwarding role1 only, preserving roles0/2/3. This supersedes Phase 2's exact
+forwarding-cookie delete mask. Task 3's unchanged exact-cookie role display can
+call new session cookies unknown; counts still include those actual entries.
+Unconfirmed retired candidates retain only bounded metadata until their window
+closes, so a pre-removal request's late snapshot can confirm the old generation
+within grace without reviving active state or confirming a reused tuple's new one.
+
+F-04 state/error/idempotency is frozen: one source/destination/ingress record is
+REQUESTED, PENDING_BARRIER, ACTIVE or UNCONFIRMED until REMOVED, ABSENT, FAILED or
+DISCONNECTED. Original event/detection/request times are never reset by repeated
+crossings. Ryu send queue False/exception is not proof of success. Flow_Mod errors
+fail the action; Barrier errors remain unconfirmed. Old connection/cookie/XID
+callbacks cannot mutate a newer event. FlowRemoved supplies controller receive
+monotonic time, reason and switch duration; a missing callback followed by complete
+post-install absence records observation only, not a made-up expiry.
+
+F-05 event attribution is resolved as a contract: controller owns real ALERT,
+request, Barrier and removal records in security_events.csv, linked by run/event/
+cookie. Future experiment owns actual traffic-start/probe observations in separate
+storage, with the same clock/IDs; it must never write controller CSV or invent a
+controller-side failed-probe event. Barrier-confirmed minus detected time is the
+requested ordered-installation marker. It does not prove an end-to-end packet
+failed or supply an exact synchronized switch-expiry timestamp. Actual flow dumps,
+h8/legitimate probes and measurement bounds remain future Ubuntu/Task 5 work.
+No Task 5 producer, measurements or five-run results are implemented now.
+
+F-06 required-roster/missing-port completeness stays as implemented in Phase 3;
+IDS additionally filters to source ingress instead of summing all-switch stats.
+These four design risks have explicit implementations/contracts and local cases;
+real acceptance remains pending. Exact APIs and CSV columns are in the interface
+contract. Original historical Phase 0 audit is unchanged.
+
 Required external dependencies remain in runtime adapters. Pure config, policy,
 tracking, and aggregation are designed for Windows `unittest`. Local fakes do not
 prove Ryu event timing, Mininet namespaces, OVS rules, or wire behavior.
@@ -256,35 +302,35 @@ prove Ryu event timing, Mininet namespaces, OVS rules, or wire behavior.
    broader MAC/IP forwarding rule that masks unseen TCP ports. Reverse response
    traffic has a different key and is excluded from client-to-h7 rate counting.
    Unknown/unparsed packets do not become invented TCP keys.
-6. **New-flow rate (A pp.4-5; B accounting).** Packet_In records first observation
-   once per run/key at the source host's ingress switch/port. Statistics confirm
-   rule activity and counters for that key; they do not increment a second count.
-   Repeated packets, retransmissions, multi-switch copies, and flow reinstallation
-   do not create extra new-flow events. Count distinct first observations in
-   half-open windows `[start,end)` per source to h7; divide by actual elapsed
-   seconds and compare strictly `rate > threshold`. Requests/replies carry interval
-   identifiers. Statistics-only observations flag a coverage problem and cannot
-   silently masquerade as accurately timed Packet_In creation events. **C** lifetime
-   of a reused identical tuple is not specified; proposal is one key per independent
-   run, with tracker reset only between runs. Review before implementation.
-7. **Alerts (A pp.4-5).** At threshold crossing create timestamped source-host/IP,
-   measured-rate and threshold event; write `security_events.csv`. **B** add run,
-   event/window IDs, first-seen counts, and monotonic timings. The controller is
-   the sole security log writer; do not let experiment.py race to append rows.
-8. **Mitigation/recovery (A pp.4-5; B realization).** Install source-IP/destination-h7
-   IPv4 DROP above forwarding and policy priority; source ingress s3 prevents h8
-   reaching h7 without affecting h1-h5. Proposed relative priority is
-   `mitigation > policy deny > forwarding > table-miss`, numeric values pending.
-   Dynamic DROP uses idle_timeout=5 as p.3 states, plus finite hard_timeout=T.
-   To keep a fixed mitigation period if idle expiry happens early, track a
-   deadline and reinstall only with remaining lifetime, never restarting T.
-   While that deadline is active, the Packet_In path must also suppress forwarding
-   and Packet_Out for this source/destination, so a temporarily expired switch
-   DROP cannot open a forwarding gap. At/after deadline do not refresh it; explicit
-   removal/expiry restores h8. Account for integer OpenFlow timeout granularity.
-   This is a reconciliation proposal that still needs actual Ubuntu tests. Barrier reply plus
-   flow dump and blocked probe validate effective installation; sending Flow_Mod
-   alone is not success. Verify legitimate traffic during the same block window.
+6. **New-flow rate (A pp.4-5; B lifecycle).** Initial SYN at configured h8
+   ingress s3/port4 establishes a candidate. Complete current-cookie Flow Statistics
+   at that same observation point confirms and counts its generation once. Other
+   switches remain monitored but never add IDS counts. Repeated SYN/ACK/FIN/RST,
+   repeated stats and forwarding reinstallation do not add generations. Actual
+   FlowRemoved retires the current installation; later SYN reuse can create a new
+   generation. Before old match removal, identical-tuple reuse is not reliably
+   observable; the high-rate generator must keep distinct source ports.
+   Windows are fixed [epoch+kW,epoch+(k+1)W), assigned by first-seen SYN. W=5 s;
+   default grace=poll2+reply1=3 s allows delayed confirmation before end+grace.
+   Boundary/late confirmations are marked LATE and never revise published results.
+   Rate=unique confirmed generations/W, strictly greater than threshold5/s.
+7. **Alerts (A pp.4-5).** A suspicious sealed window creates one event ID, UTC
+   timestamp, source/destination, rate, threshold, W and ingress identity. Security
+   rows distinguish ALERT from installation/Barrier/removal/error state updates.
+   The existing single writer owns security_events.csv; real alert absence creates
+   no fake file or filler row. All local fixture logs stay in temporary directories.
+8. **Mitigation/recovery (A pp.4-5; B realization).** DROP matches only h8->h7
+   IPv4/TCP at ingress, priority200 > policy100 > forwarding10 > table-miss0.
+   idle_timeout=5 and finite hard_timeout=15 both apply. The earliest actual
+   FlowRemoved releases mitigation immediately; no reinstall extends it to15 s.
+   This is the Phase 4 request's explicit replacement of Phase 0's fixed-deadline
+   proposal. Active/pending/unconfirmed state suppresses target Packet_Out without
+   duplicate alerts/rules/timer resets. Flow_Mod then same-DP Barrier associates
+   XIDs/event/cookie and records ordered confirmation time; send time alone is not
+   successful installation. Rule rejection, uncertain send, Barrier error,
+   disconnection and stale callbacks have distinct state handling. A post-install
+   complete stats absence can clear stale state without inventing expiry time.
+   Actual h8 blocking and legitimate continuity still require course-VM evidence.
 9. **Five runs (A p.5).** Functional suite once, then five isolated runs with fresh
    network/controller state, learning tables, trackers, counters, processes and
    separate directories. Normal authorized-client RTT first; capture the chosen
@@ -323,16 +369,16 @@ and threshold in the final report. No live defaults are implemented in Phase 0.
 | C-02 topology all-host reachability vs policy | p.2 all-host Task 1; p.3 h6-h7 denial | Separate baseline lab controller evidence from team controller evidence; preserve both requirements |
 | C-03 h8 policy omitted | Table 2 lists h1-h6; Task 4 requires h8 baseline and recovery | Proposed default allow outside listed denial; label this inference |
 | C-04 broad forwarding hides new flows | Engineering risk for p.4 five-tuples | Protocol/IPv4/TCP exact matches for protected TCP; inspect every overlapping rule and cold/warm-table tests |
-| C-05 duplicate observations | Engineering risk; no explicit PDF dedup algorithm | One run/key at source ingress, stats confirmation only; verify multi-switch and timeout replay cases |
-| C-06 tuple reuse / flow meaning | p.4 does not define when a reused identical key becomes new | Proposed once per run; do not equate a switch rule with a TCP connection; review reuse in generator |
+| C-05 duplicate observations | Engineering risk; no explicit PDF dedup algorithm | Phase 4 counts each SYN candidate generation after ingress stats confirmation once; downstream/repeated stats excluded |
+| C-06 tuple reuse / flow meaning | p.4 does not define when a reused identical key becomes new | Phase 4 allows a new SYN generation after current FlowRemoved; old-active-match reuse remains unobservable; generator keeps distinct ports |
 | C-07 timeout vs sampling | idle5 p.3; stats polling p.3-4 | Packet_In first-seen events independent of rule lifetime; stats may miss expired rules; record gaps |
 | C-08 priorities / stale allowed rules | high-priority DROP p.4; numeric values absent | Priority hierarchy plus explicit source/dest match; test pre-existing forwarding rules |
-| C-09 idle_timeout vs hard_timeout | all dynamic idle5 p.3; finite mitigation p.4 | Deadline-limited reinstall with idle5 and hard remaining lifetime; verify no early access or indefinite extension; seek clarification if needed |
+| C-09 idle_timeout vs hard_timeout | all dynamic idle5 p.3; finite mitigation p.4 | Phase 4 explicitly recovers on earliest actual idle/hard FlowRemoved, without reinstall; records observed removal/duration; native expiry pending |
 | C-10 event coordination | Engineering risk for Packet_In plus stats | Phase 3 implements one hub scheduler, request correlation/deadlines and single CSV writer; no duplicate event owner; native timing pending |
 | C-11 active-flow metric sampling | p.5 excludes table-miss but gives no sampling instant or aggregate | Propose peak network-wide non-table-miss entry count over complete intervals per run; label peak and include policy/DROP entries; seek agreement before experiments |
 | C-12 traffic-volume graph | p.4 does not specify byte/packet, delta/cumulative, or network scope | Phase 3 uses reset-aware host-ingress RX deltas, separate switch Mbps series and explicit gaps; preserves raw flow/port counters |
-| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Phase 3 declares uncalibrated defaults and distinguishes requested message pps from connections/s; actual wire pps remains F-07 Ubuntu work; IDS defaults deferred |
-| C-14 mitigation timing accuracy | p.5 effective installation; no clock/probe method | Use same clock, barrier + dump + probe, record acknowledgment and observation bounds; calibrate before five runs |
+| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Phase 3 traffic defaults retained; Phase 4 W5/threshold5/low1/high10/hard15 are uncalibrated; actual wire pps remains F-07 Ubuntu work |
+| C-14 mitigation timing accuracy | p.5 effective installation; no clock/probe method | Controller owns correlated Barrier marker; future experiment owns actual probes/onset; preserve separate measurements and calibrate in Ubuntu |
 | C-15 permitted VM packages / launch mode | p.8 supplied VM, no versions/API/plotting choice supplied | Inventory course VM later; no installs or environment changes now; check package vs ryu-manager import paths |
 | C-16 /16 group labels | Fig.1 groups share 10.0.0.0/16; Table 1 all /16 | Preserve addresses and topology; do not infer routed or VLAN segmentation |
 

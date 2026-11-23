@@ -1,13 +1,17 @@
-"""Task 2 的 Ryu OpenFlow 1.3 学习交换机和 IPv4 策略适配层。
+"""Task 2-4 的 Ryu OpenFlow 1.3 转发、统计适配与入口 IDS 控制器。
 
 依赖课程环境的真实 Ryu，使用 config.py 的常量和 policy.py 的纯策略；Windows
-测试只在测试上下文注入 Ryu API 替身。本模块不提供假 Ryu 回退，不实现 IDS/Task 5。
-依据 PDF p.3 Task 2；完整 TCP 匹配是为未来 Task 4 保留观察能力的工程选择。
+测试只在上下文注入 Ryu API 替身，无生产回退，不实现 Task 5/真实实验。
+依据 PDF pp.3-5；FlowRemoved 决定恢复，Barrier 记录有序处理确认而非端到端探测。
 """
 
+import csv
+from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 
 from ryu.base import app_manager
@@ -21,11 +25,50 @@ if __package__:
     from . import config
     from .policy import PolicyAction, check_policy
     from .monitoring import Monitor, record_csv
+    from .flow_tracker import FlowTracker, FlowRecord, RateWindow, TCPFlowKey
 else:
     # ryu-manager 从 Codes 目录按文件加载时，仍使用同目录配置而不改系统路径。
     import config
     from policy import PolicyAction, check_policy
     from monitoring import Monitor, record_csv
+    from flow_tracker import FlowTracker, FlowRecord, RateWindow, TCPFlowKey
+
+
+SECURITY_COLUMNS = (
+    "run_id", "event_id", "record_type", "timestamp", "monotonic_s", "source_host", "source_ip",
+    "destination_ip", "measured_new_flow_rate", "threshold_new_flows_per_s", "monitoring_interval_s",
+    "window_start_mono_s", "window_end_mono_s", "confirmed_new_flows", "ingress_dpid", "cookie", "state",
+    "detected_mono_s", "installation_request_mono_s", "barrier_confirmed_mono_s", "removed_mono_s",
+    "removal_reason", "rule_duration_s", "flow_mod_xid", "barrier_xid", "error",
+)
+
+
+@dataclass
+class MitigationRecord:
+    """一次告警/缓解的关联状态，源/目的/入口/cookie/event ID 均固定。
+
+    REQUESTED -> PENDING_BARRIER -> ACTIVE；REMOVED/ABSENT/FAILED/DISCONNECTED 为终态。
+    UNCONFIRMED 表示发送/Barrier 失败但实际安装未知，不能冒充成功或重置超时。
+    """
+
+    event_id: str
+    source_host: str
+    source_ip: str
+    destination_ip: str
+    ingress_dpid: int
+    cookie: int
+    window: RateWindow
+    detected_mono_s: float
+    datapath: Any
+    state: str = "REQUESTED"
+    installation_request_mono_s: Optional[float] = None
+    barrier_confirmed_mono_s: Optional[float] = None
+    removed_mono_s: Optional[float] = None
+    removal_reason: Optional[int] = None
+    rule_duration_s: Optional[float] = None
+    flow_mod_xid: Optional[int] = None
+    barrier_xid: Optional[int] = None
+    error: str = ""
 
 
 def _timestamp() -> str:
@@ -38,7 +81,7 @@ class NetGuardianController(app_manager.RyuApp):
 
     datapaths 保存当前连接对象，防止旧连接的迟到事件清除新连接状态；
     mac_to_port[dpid][mac] 保存入口端口，不在不同交换机之间共享学习结果。
-    策略仅查询 policy.py；统计委托 monitoring.py，IDS 和自动缓解留待后续阶段。
+    policy.py 不变，统计委托 monitoring.py；flow_tracker.py 是纯逻辑，不拥有 Ryu handler。
     """
 
     OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
@@ -54,6 +97,240 @@ class NetGuardianController(app_manager.RyuApp):
         self.monitoring = Monitor()
         self._monitor_running = False
         self._monitor_thread = None
+        self.ids = FlowTracker(epoch_mono_s=time.monotonic())
+        self._cookie_session = (uuid.uuid4().int & config.COOKIE_SESSION_MASK) << config.COOKIE_SESSION_SHIFT
+        self._cookie_serial = 0
+        self._tracked_cookies: Dict[int, FlowRecord] = {}
+        self._record_cookies: Dict[int, int] = {}
+        self.mitigations: Dict[int, MitigationRecord] = {}
+        self._security_rows: List[dict] = []
+
+    def _new_cookie(self, role: int) -> int:
+        """会话+安装序号+角色生成唯一 cookie；耗尽时抛错，绝不回绕误认旧回调。"""
+        self._cookie_serial += 1
+        if self._cookie_serial > config.COOKIE_GENERATION_LIMIT:
+            raise RuntimeError("controller cookie 安装序号耗尽")
+        return self._cookie_session | (self._cookie_serial << config.COOKIE_GENERATION_SHIFT) | role
+
+    def _forwarding_cookie(self, record: FlowRecord) -> int:
+        """每次实际规则安装使用新 cookie，但同一活动 TCP generation 仍只计一次。
+
+        替换规则后删除旧 cookie 关联，迟到的旧 FlowRemoved/统计不得退休或确认新安装。
+        """
+        old = self._record_cookies.get(record.generation)
+        if old is not None:
+            self._tracked_cookies.pop(old, None)
+        cookie = self._new_cookie(config.FORWARDING_COOKIE)
+        self._record_cookies[record.generation] = cookie
+        self._tracked_cookies[cookie] = record
+        return cookie
+
+    def _queue_security(self, record: MitigationRecord, record_type: str, now: float) -> None:
+        """排队不可变字段快照，不在 Ryu handler 中写盘；ALERT 与后续生命周期行明确区分。"""
+        self._security_rows.append(dict(
+            run_id=self.monitoring.run_id, event_id=record.event_id, record_type=record_type,
+            timestamp=_timestamp(), monotonic_s=now, source_host=record.source_host, source_ip=record.source_ip,
+            destination_ip=record.destination_ip, measured_new_flow_rate=record.window.rate_new_flows_per_s,
+            threshold_new_flows_per_s=record.window.threshold_new_flows_per_s,
+            monitoring_interval_s=self.ids.settings.monitoring_interval_s,
+            window_start_mono_s=record.window.start_mono_s, window_end_mono_s=record.window.end_mono_s,
+            confirmed_new_flows=record.window.confirmed_new_flows, ingress_dpid=f"{record.ingress_dpid:016x}",
+            cookie=hex(record.cookie), state=record.state, detected_mono_s=record.detected_mono_s,
+            installation_request_mono_s=record.installation_request_mono_s,
+            barrier_confirmed_mono_s=record.barrier_confirmed_mono_s, removed_mono_s=record.removed_mono_s,
+            removal_reason=record.removal_reason, rule_duration_s=record.rule_duration_s,
+            flow_mod_xid=record.flow_mod_xid, barrier_xid=record.barrier_xid, error=record.error,
+        ))
+
+    def _flush_security_events(self, directory: Optional[Path] = None) -> None:
+        """单 poll writer 追加 security_events.csv；无真实告警则不创建文件。
+
+        测试可指定临时目录；header/尾行错误或 I/O 失败向上报告，不能静默修复证据。
+        """
+        if not self._security_rows:
+            return
+        root = Path(directory) if directory is not None else Path(__file__).resolve().parent / self.monitoring.settings.results_directory
+        path = root / "security_events.csv"
+        present = path.exists() and path.stat().st_size > 0
+        if present:
+            with path.open(encoding="utf-8", newline="") as stream:
+                if next(csv.reader(stream)) != list(SECURITY_COLUMNS):
+                    raise ValueError("security_events.csv header 不匹配")
+            with path.open("rb") as stream:
+                stream.seek(-1, 2)
+                if stream.read(1) != b"\n":
+                    raise ValueError("security_events.csv 尾行不完整")
+        root.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=SECURITY_COLUMNS)
+            if not present:
+                writer.writeheader()
+            writer.writerows(self._security_rows)
+        self._security_rows.clear()
+
+    def _finish_mitigation(self, record: MitigationRecord, state: str, now: float) -> None:
+        """结束当前 cookie 的活动状态，旧记录不影响新事件；只有真实 FlowRemoved 填移除时间。"""
+        if self.mitigations.get(record.ingress_dpid) is not record:
+            return
+        record.state = state
+        del self.mitigations[record.ingress_dpid]
+        self._queue_security(record, state, now)
+
+    def _begin_mitigation(self, window: RateWindow, now: float) -> Optional[MitigationRecord]:
+        """真实可疑窗口触发一次告警和一次 DROP/Barrier；活动事件期间完全幂等。
+
+        DROP 是 h8->h7 IPv4/TCP，idle5/hard15，任一到期即可恢复，绝不自动重装延长。
+        """
+        dpid = self.ids.ingress_dpid
+        if dpid in self.mitigations or not window.suspicious:
+            return None
+        datapath = self.datapaths.get(dpid)
+        record = MitigationRecord(str(uuid.uuid4()), self.ids.settings.target_source_host,
+                                  self.ids.source_ip, self.ids.destination_ip, dpid,
+                                  self._new_cookie(config.MITIGATION_COOKIE_ROLE), window, now, datapath)
+        self.mitigations[dpid] = record
+        self.ids.suppress_existing(now)
+        self._queue_security(record, "ALERT", now)
+        self.logger.warning("security_alert %s", json.dumps(self._security_rows[-1], sort_keys=True))
+        if datapath is None:
+            record.error = "入口 datapath 不在线"
+            self._finish_mitigation(record, "FAILED", now)
+            return record
+        parser, ofp = datapath.ofproto_parser, datapath.ofproto
+        try:
+            record.installation_request_mono_s = time.monotonic()
+            message = parser.OFPFlowMod(
+                datapath=datapath, command=ofp.OFPFC_ADD, table_id=config.FLOW_TABLE_ID,
+                cookie=record.cookie, priority=config.MITIGATION_PRIORITY,
+                match=parser.OFPMatch(eth_type=ether_types.ETH_TYPE_IP, ip_proto=self.ids.settings.target_protocol,
+                                      ipv4_src=record.source_ip, ipv4_dst=record.destination_ip),
+                instructions=[], idle_timeout=config.DYNAMIC_IDLE_TIMEOUT,
+                hard_timeout=self.ids.settings.mitigation_hard_timeout_s, flags=ofp.OFPFF_SEND_FLOW_REM,
+            )
+            datapath.set_xid(message)
+            record.flow_mod_xid = message.xid
+            if datapath.send_msg(message) is False:
+                raise RuntimeError("Flow_Mod 未进入 datapath 发送队列")
+            record.state = "PENDING_BARRIER"
+            barrier = parser.OFPBarrierRequest(datapath)
+            datapath.set_xid(barrier)
+            record.barrier_xid = barrier.xid
+            if datapath.send_msg(barrier) is False:
+                raise RuntimeError("Barrier 未进入 datapath 发送队列")
+            self._queue_security(record, "INSTALL_REQUESTED", record.installation_request_mono_s)
+        except Exception as error:
+            record.state, record.error = "UNCONFIRMED", str(error)
+            self._queue_security(record, "INSTALL_UNCONFIRMED", time.monotonic())
+            self.logger.exception("mitigation_install_unconfirmed event_id=%s", record.event_id)
+        return record
+
+    def _evaluate_ids(self, now: float) -> None:
+        """唯一调度协程发布封闭窗口，严格超阈值且无活动缓解时才触发动作。"""
+        for window in self.ids.evaluate(now):
+            if window.suspicious:
+                self._begin_mitigation(window, now)
+        self._tracked_cookies = {cookie: record for cookie, record in self._tracked_cookies.items()
+                                 if record.active or (record.key, record.generation) in self.ids.retired_pending}
+
+    def _disconnect_ids(self, datapath: Any) -> None:
+        """当前连接断开/替换时清理入口跟踪与缓解；不伪造 FlowRemoved/到期时间。"""
+        now = time.monotonic()
+        self.ids.disconnect(datapath.id, now)
+        if datapath.id == self.ids.ingress_dpid:
+            self._tracked_cookies.clear()
+            self._record_cookies.clear()
+            record = self.mitigations.get(datapath.id)
+            if record is not None and record.datapath is datapath:
+                self._finish_mitigation(record, "DISCONNECTED", now)
+
+    def _key_from_match(self, match: dict) -> Optional[TCPFlowKey]:
+        """只从完整 IPv4/TCP match 提取五元组；缺字段/非法值返回 None，不猜测端口。"""
+        try:
+            if match["eth_type"] != ether_types.ETH_TYPE_IP:
+                return None
+            return TCPFlowKey(match["ipv4_src"], match["ipv4_dst"], match["tcp_src"], match["tcp_dst"], match["ip_proto"])
+        except (KeyError, ValueError, TypeError):
+            return None
+
+    def _confirm_statistics(self, rows: List[dict], sample_time: float) -> None:
+        """完整入口快照按已登记 cookie 确认代；替换后的旧 cookie/下游/非转发条目不计数。
+
+        已退休候选的 cookie 可在宽限内保留，只有移除前请求的迟到快照能确认该旧代。
+        """
+        for row in rows:
+            cookie = int(row["cookie"], 16)
+            record = self._tracked_cookies.get(cookie)
+            match = json.loads(row["match"])
+            if (record is not None and row["table_id"] == config.FLOW_TABLE_ID
+                    and row["priority"] == config.FORWARDING_PRIORITY and match.get("in_port") == self.ids.ingress_port
+                    and self._key_from_match(match) == record.key):
+                self.ids.confirm_flow(record.key, self.ids.ingress_dpid, record.generation,
+                                      sample_time, self.monitoring.started)
+                if not record.active and (record.key, record.generation) not in self.ids.retired_pending:
+                    self._tracked_cookies.pop(cookie, None)
+        mitigation = self.mitigations.get(self.ids.ingress_dpid)
+        if (mitigation is not None and mitigation.installation_request_mono_s is not None
+                and self.monitoring.started > mitigation.installation_request_mono_s
+                and not any(int(row["cookie"], 16) == mitigation.cookie for row in rows)):
+            # 已在 Flow_Mod 后发出的完整统计确认不存在；记录观察时间，不捏造实际 expiry。
+            self._finish_mitigation(mitigation, "ABSENT", sample_time)
+
+    @set_ev_cls(ofp_event.EventOFPBarrierReply, MAIN_DISPATCHER)
+    def barrier_reply_handler(self, event: Any) -> None:
+        """同连接/同 Barrier XID 记录有序安装确认；重复/旧回复不更新原始时间。"""
+        msg = event.msg
+        record = self.mitigations.get(msg.datapath.id)
+        if (self.datapaths.get(msg.datapath.id) is not msg.datapath or record is None
+                or record.datapath is not msg.datapath or record.barrier_xid != msg.xid
+                or record.barrier_confirmed_mono_s is not None or record.state != "PENDING_BARRIER"):
+            return
+        record.barrier_confirmed_mono_s = time.monotonic()
+        record.state = "ACTIVE"
+        self._queue_security(record, "BARRIER_CONFIRMED", record.barrier_confirmed_mono_s)
+
+    @set_ev_cls(ofp_event.EventOFPErrorMsg, [CONFIG_DISPATCHER, MAIN_DISPATCHER])
+    def error_msg_handler(self, event: Any) -> None:
+        """关联 Flow_Mod/Barrier 错误；前者拒绝为 FAILED，后者保留 UNCONFIRMED 等待移除证明。"""
+        msg = event.msg
+        record = self.mitigations.get(msg.datapath.id)
+        if (self.datapaths.get(msg.datapath.id) is not msg.datapath or record is None
+                or msg.xid not in (record.flow_mod_xid, record.barrier_xid)):
+            return
+        record.error = f"OpenFlow type={msg.type} code={msg.code} xid={msg.xid}"
+        if msg.xid == record.flow_mod_xid:
+            self._finish_mitigation(record, "FAILED", time.monotonic())
+        else:
+            record.state = "UNCONFIRMED"
+            self._queue_security(record, "BARRIER_ERROR", time.monotonic())
+
+    @set_ev_cls(ofp_event.EventOFPFlowRemoved, MAIN_DISPATCHER)
+    def flow_removed_handler(self, event: Any) -> None:
+        """真实 FlowRemoved 退休当前转发代或恢复缓解；cookie/连接/匹配三重关联防旧回调。"""
+        msg = event.msg
+        if self.datapaths.get(msg.datapath.id) is not msg.datapath:
+            return
+        now = time.monotonic()
+        record = self._tracked_cookies.get(msg.cookie)
+        if (record is not None and msg.datapath.id == self.ids.ingress_dpid
+                and msg.table_id == config.FLOW_TABLE_ID and msg.priority == config.FORWARDING_PRIORITY
+                and self._key_from_match(dict(msg.match.items())) == record.key):
+            if self.ids.remove_flow(record.key, msg.datapath.id, record.generation, now) is not None:
+                if (record.key, record.generation) not in self.ids.retired_pending:
+                    self._tracked_cookies.pop(msg.cookie, None)
+                self._record_cookies.pop(record.generation, None)
+                self.logger.info("tracked_flow_removed timestamp=%s cookie=%s reason=%s monotonic_s=%s",
+                                 _timestamp(), hex(msg.cookie), msg.reason, now)
+        mitigation = self.mitigations.get(msg.datapath.id)
+        if (mitigation is not None and mitigation.datapath is msg.datapath and mitigation.cookie == msg.cookie
+                and msg.table_id == config.FLOW_TABLE_ID and msg.priority == config.MITIGATION_PRIORITY):
+            match = dict(msg.match.items())
+            expected = dict(eth_type=ether_types.ETH_TYPE_IP, ip_proto=self.ids.settings.target_protocol,
+                            ipv4_src=mitigation.source_ip, ipv4_dst=mitigation.destination_ip)
+            if match != expected:
+                return
+            mitigation.removed_mono_s, mitigation.removal_reason = now, msg.reason
+            mitigation.rule_duration_s = msg.duration_sec + msg.duration_nsec / 1_000_000_000
+            self._finish_mitigation(mitigation, "REMOVED", now)
 
     def start(self) -> Any:
         """Ryu 生命周期启动唯一 hub 轮询协程；返回框架结果，无每交换机独立线程。"""
@@ -72,7 +349,10 @@ class NetGuardianController(app_manager.RyuApp):
             hub.kill(self._monitor_thread)
             hub.joinall([self._monitor_thread])
             self._monitor_thread = None
-        super().stop()
+        try:
+            super().stop()
+        finally:
+            self._flush_security_events()  # 先停框架 handler，最后刷新其可能排队的生命周期行。
 
     def _request_statistics(self) -> None:
         """为完整配置 roster 开始一个周期，仅向在线 datapath 发送 flow/port 请求。
@@ -108,6 +388,8 @@ class NetGuardianController(app_manager.RyuApp):
                 hub.sleep(self.monitoring.settings.reply_timeout_s)
                 snapshots = self.monitoring.finalize()
                 record_csv(Path(__file__).resolve().parent / self.monitoring.settings.results_directory, snapshots)
+                self._evaluate_ids(time.monotonic())
+                self._flush_security_events()
                 hub.sleep(max(0.0, self.monitoring.settings.poll_interval_s - (time.monotonic() - started)))
         except Exception:
             self._monitor_running = False
@@ -117,8 +399,17 @@ class NetGuardianController(app_manager.RyuApp):
         """只接受当前连接的 multipart 回复，委托收集器；不在事件 handler 写 CSV。"""
         msg = event.msg
         if self.datapaths.get(msg.datapath.id) is msg.datapath:
-            self.monitoring.receive(msg.datapath.id, kind, msg.xid, msg.body,
-                                    bool(msg.flags & msg.datapath.ofproto.OFPMPF_REPLY_MORE))
+            accepted = self.monitoring.receive(msg.datapath.id, kind, msg.xid, msg.body,
+                                               bool(msg.flags & msg.datapath.ofproto.OFPMPF_REPLY_MORE))
+            reply = self.monitoring.replies.get((msg.datapath.id, kind))
+            if accepted and kind == "flow" and msg.datapath.id == self.ids.ingress_dpid and reply is not None and reply.complete:
+                try:
+                    # 重用 Phase 3 的完整快照校验，不能用未经最终分片/字段验证的统计确认。
+                    rows = self.monitoring._flows(reply.records, {})
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    self.logger.warning("invalid_flow_snapshot_for_ids dpid=%016x", msg.datapath.id)
+                else:
+                    self._confirm_statistics(rows, reply.sample_time)
 
     @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
     def flow_stats_reply_handler(self, event: Any) -> None:
@@ -139,6 +430,7 @@ class NetGuardianController(app_manager.RyuApp):
         """
         datapath = event.msg.datapath
         if self.datapaths.get(datapath.id) is not None:
+            self._disconnect_ids(self.datapaths[datapath.id])
             self.monitoring.disconnect(datapath.id)
         self.datapaths[datapath.id] = datapath
         self.mac_to_port[datapath.id] = {}
@@ -160,11 +452,14 @@ class NetGuardianController(app_manager.RyuApp):
         datapath = event.datapath
         if event.state == MAIN_DISPATCHER:
             if self.datapaths.get(datapath.id) is not datapath:
+                if datapath.id in self.datapaths:
+                    self._disconnect_ids(self.datapaths[datapath.id])
                 self.monitoring.disconnect(datapath.id)
                 self.datapaths[datapath.id] = datapath
                 self.mac_to_port[datapath.id] = {}
             self.logger.info("switch_connected timestamp=%s dpid=%016x", _timestamp(), datapath.id)
         elif event.state == DEAD_DISPATCHER and self.datapaths.get(datapath.id) is datapath:
+            self._disconnect_ids(datapath)
             self.monitoring.disconnect(datapath.id)
             del self.datapaths[datapath.id]
             self.mac_to_port.pop(datapath.id, None)
@@ -174,6 +469,7 @@ class NetGuardianController(app_manager.RyuApp):
         self, datapath: Any, priority: int, match: Any, actions: List[Any], *,
         cookie: int, buffer_id: Optional[int] = None,
         idle_timeout: int = config.DYNAMIC_IDLE_TIMEOUT,
+        flags: int = 0,
     ) -> None:
         """统一 ADD 路径；动态规则默认 idle5，只有 table-miss 显式传入 0。"""
         parser, ofp = datapath.ofproto_parser, datapath.ofproto
@@ -181,7 +477,7 @@ class NetGuardianController(app_manager.RyuApp):
         fields = dict(
             datapath=datapath, command=ofp.OFPFC_ADD, table_id=config.FLOW_TABLE_ID,
             cookie=cookie, priority=priority, match=match, instructions=instructions,
-            idle_timeout=idle_timeout, hard_timeout=0,
+            idle_timeout=idle_timeout, hard_timeout=0, flags=flags,
         )
         # buffer_id=0 也是有效缓存；不能用 truthiness，否则可能重复释放同一包。
         if buffer_id is not None:
@@ -202,7 +498,7 @@ class NetGuardianController(app_manager.RyuApp):
                 datapath.send_msg(parser.OFPFlowMod(
                     datapath=datapath, command=ofp.OFPFC_DELETE,
                     table_id=config.FLOW_TABLE_ID, cookie=config.FORWARDING_COOKIE,
-                    cookie_mask=config.COOKIE_EXACT_MASK,
+                    cookie_mask=config.COOKIE_ROLE_MASK,
                     out_port=ofp.OFPP_ANY, out_group=ofp.OFPG_ANY,
                     match=parser.OFPMatch(**{field: mac}),
                 ))
@@ -254,6 +550,17 @@ class NetGuardianController(app_manager.RyuApp):
                 )
                 return  # DENY 绝不能落入广播/未知目的的 Packet_Out 路径。
 
+        tracked = None
+        if ip is not None and ip.proto == self.ids.settings.target_protocol:
+            segment = pkt.get_protocol(tcp.tcp)
+            if segment is not None:
+                key = TCPFlowKey(ip.src, ip.dst, segment.src_port, segment.dst_port, ip.proto)
+                if self.ids.is_target(key, datapath.id):
+                    if datapath.id in self.mitigations:
+                        return  # DROP 已过 idle 但移除证明未到时，也不能由 Packet_Out 越过缓解。
+                    if in_port == self.ids.ingress_port:
+                        tracked = self.ids.record_packet_in(key, datapath.id, segment.bits, time.monotonic())
+
         # Flood 只用于这份无环树拓扑中的未知/组播目的，不缓存 FLOOD 规则。
         multicast = bool(int(eth.dst.split(":")[0], 16) & 1)
         out_port = ofp.OFPP_FLOOD if multicast else self.mac_to_port[datapath.id].get(eth.dst, ofp.OFPP_FLOOD)
@@ -263,9 +570,11 @@ class NetGuardianController(app_manager.RyuApp):
         if out_port != ofp.OFPP_FLOOD:
             match = self._forwarding_match(parser, pkt, eth, ip, in_port)
             if match is not None:
+                cookie = self._forwarding_cookie(tracked) if tracked is not None else config.FORWARDING_COOKIE
                 self._add_flow(
                     datapath, config.FORWARDING_PRIORITY, match, actions,
-                    cookie=config.FORWARDING_COOKIE, buffer_id=msg.buffer_id,
+                    cookie=cookie, buffer_id=msg.buffer_id,
+                    flags=ofp.OFPFF_SEND_FLOW_REM if tracked is not None else 0,
                 )
                 if msg.buffer_id != ofp.OFP_NO_BUFFER:
                     return  # Flow_Mod 已释放缓存包，不再发送第二份 Packet_Out。

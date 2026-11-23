@@ -23,6 +23,7 @@ OFP = SimpleNamespace(
     OFP_NO_BUFFER=0xFFFFFFFF, OFPP_CONTROLLER=0xFFFFFFFD, OFPP_FLOOD=0xFFFFFFFB,
     OFPP_ANY=0xFFFFFFFF, OFPG_ANY=0xFFFFFFFF, OFPCML_NO_BUFFER=0xFFFF,
     OFPMPF_REPLY_MORE=1,
+    OFPFF_SEND_FLOW_REM=1,
 )
 
 
@@ -46,10 +47,11 @@ class IPv4:
 
 @dataclass
 class TCP:
-    """TCP 源/目的端口解析结果替身，供五元组匹配断言使用。"""
+    """TCP 端口/flags 替身；bits 默认0保留旧非SYN夹具，IDS测试显式给初始 SYN。"""
 
     src_port: int = 12345
     dst_port: int = 80
+    bits: int = 0
 
 
 class ParsedPacket:
@@ -104,7 +106,8 @@ def _load_controller() -> ModuleType:
     modules["ryu.base.app_manager"].RyuApp = FakeRyuApp
     events = modules["ryu.controller.ofp_event"]
     for name in ("EventOFPSwitchFeatures", "EventOFPStateChange", "EventOFPPacketIn",
-                 "EventOFPFlowStatsReply", "EventOFPPortStatsReply"):
+                 "EventOFPFlowStatsReply", "EventOFPPortStatsReply", "EventOFPBarrierReply",
+                 "EventOFPFlowRemoved", "EventOFPErrorMsg"):
         setattr(events, name, type(name, (), {}))
     handler = modules["ryu.controller.handler"]
     handler.CONFIG_DISPATCHER, handler.MAIN_DISPATCHER, handler.DEAD_DISPATCHER = "config", "main", "dead"
@@ -160,6 +163,10 @@ class FakeParser:
     def OFPPortStatsRequest(self, datapath: Any, flags: int, port_no: int) -> SimpleNamespace:
         """Phase 3 port request 参数记录，不查询交换机。"""
         return SimpleNamespace(kind="port_request", datapath=datapath, flags=flags, port_no=port_no)
+
+    def OFPBarrierRequest(self, datapath: Any) -> SimpleNamespace:
+        """Phase 4 Barrier 参数记录；不实现交换机有序处理或真实确认。"""
+        return SimpleNamespace(kind="barrier_request", datapath=datapath)
 
 
 class FakeDatapath:
@@ -276,7 +283,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(deletes), 2)
         self.assertEqual([m.match for m in deletes], [{"eth_src": headers[0].src}, {"eth_dst": headers[0].src}])
         for message in deletes:
-            self.assertEqual((message.cookie, message.cookie_mask), (config.FORWARDING_COOKIE, config.COOKIE_EXACT_MASK))
+            self.assertEqual((message.cookie, message.cookie_mask), (config.FORWARDING_COOKIE, config.COOKIE_ROLE_MASK))
             self.assertNotEqual(message.cookie, config.TABLE_MISS_COOKIE)
             self.assertNotEqual(message.cookie, config.POLICY_DROP_COOKIE)
         self.assertEqual(self.app.mac_to_port[1][headers[0].src], 4)
