@@ -1,7 +1,9 @@
 # Implementation plan and requirements traceability
 
-Current scope is **Phase 0 only**. Tasks 1-5 are not implemented. This document
-does not authorize later phases. Review the completed phase, its evidence and
+Current authorized scope is **Phase 1 only**. Phase 0 is complete; Task 1 network
+configuration/construction is implemented and locally tested, with real Ubuntu
+validation pending. Tasks 2-5 remain unimplemented. This document does not authorize
+later phases. Review the completed phase, its evidence and
 remaining limitations, then obtain explicit user approval before each new phase.
 
 ## Source, requirement classes, and evidence
@@ -30,6 +32,11 @@ checks are useful verification, not invented assessment deliverables.
 
 ## Phase 0 - Initialization, analysis, interfaces
 
+Historical phase completed; its verified state and unchanged audit report are
+preserved in baseline commit 446745f27fa0b41f5084e425a445ac6f6de70d5f. The original
+no-commit/no-push boundary below describes Phase 0 authorization; the later Phase 1
+request explicitly authorizes the two-commit synchronization workflow.
+
 - **Objectives:** establish the correct repository; locate/copy/verify the original PDF; extract Tasks 1-5 and submission requirements; design coherent interfaces without implementing them.
 - **Files:** AGENTS.md, README.md, .gitignore, all requested docstring-only Python files, placeholders, verified PDF, and the four design/validation documents.
 - **Scope:** read all 11 pages including Fig.1 and Tables 1-3; exact topology/address transcription; architecture, module contracts, phased acceptance, RTM, evidence/environment boundaries.
@@ -42,9 +49,14 @@ checks are useful verification, not invented assessment deliverables.
 
 ## Phase 1 - Task 1 configuration and Mininet topology
 
+**Status: local implementation completed; Ubuntu validation pending.** Audit
+F-01 is resolved by frozen dataclasses/tuples and deterministic DPIDs/ports;
+F-02 by injected dependencies and build/start/stop/CLI failure contracts. The
+historical [audit report](phase0-audit-report.md) itself remains unchanged.
+
 - **Objectives:** build the exact Fig.1 network using Mininet Python API and Table 1 addressing.
-- **Files:** Codes/config.py, topology.py, tests for pure configuration/topology description; update relevant docs/log/RTM.
-- **Scope:** centralized immutable source values; stable proposed switch/port mapping; build_network(), main(), cleanup; remote c0 127.0.0.1:6633; OF1.3 for s1-s3; lifecycle limited to owned resources.
+- **Files:** Codes/config.py, Codes/topology.py, tests/test_config.py, tests/test_topology_config.py; relevant docs/log/RTM and current AGENTS scope/comment rules.
+- **Scope:** centralized immutable source values; frozen DPID/port mapping; build_network() returns built but NOT started; start_network()/stop_network()/main() separate lifecycle and finally cleanup; remote c0 127.0.0.1:6633; OF1.3 for s1-s3; lifecycle limited to owned resources.
 - **Dependencies:** explicit Phase 1 approval, Phase 0 review; permitted lab Ryu learning-switch app for Ubuntu baseline only.
 - **Acceptance:** exact eight addresses/MACs, three switches, eight host links and two switch links; source/adapter checks pass locally. Full task acceptance additionally requires actual nodes/net/dump, pingall, controller connections, OF1.3 and installed rules in the course VM.
 - **Deliverables:** Task 1 implementation, local configuration tests, clearly separated later baseline evidence.
@@ -114,10 +126,13 @@ checks are useful verification, not invented assessment deliverables.
 
 ## Requirements traceability matrix
 
-All rows below have **implementation status PLANNED** and **validation status
-NOT STARTED** in Phase 0. PLANNED means there is a design mapping, not implemented
-business behavior. No coursework row is IMPLEMENTED, LOCALLY TESTED, VERIFIED,
-or satisfied by a skeleton. Phase 0 checks have separate records in the local log.
+Historically all rows had implementation PLANNED and validation NOT STARTED in
+Phase 0. Phase 1 changes only Task 1 rows below: T1-01 through T1-04 have code and
+local pure/fake tests, but no real runtime verification. T1-05 through T1-09 require
+actual Ubuntu evidence and remain planned. All other rows retain their original
+statuses. PLANNED is only a design mapping; a skeleton satisfies no requirement.
+No complete Task 1 row is VERIFIED. Phase 0 and current Phase 1 checks have
+separate records in the local log.
 Future status vocabulary: NOT STARTED, PLANNED, IMPLEMENTED, LOCALLY TESTED,
 UBUNTU VALIDATION PENDING, VERIFIED. Local tests and Ubuntu evidence remain
 separate even if both are present.
@@ -130,15 +145,15 @@ always means a future real test, not a completed action.
 
 | ID | Original requirement | PDF page / section | Planned file / component | Planned validation | Implementation | Validation |
 |---|---|---|---|---|---|---|
-| T1-01 | Use Mininet Python API in topology.py to deploy Fig.1 | p.2 Task 1 | topology.py / build_network | Adapter review; Ubuntu launch | PLANNED | NOT STARTED |
-| T1-02 | c0, s1-s3, h1-h8 and every Fig.1 link, remote controller connections | pp.1-2 Fig.1 / Task 1 item 1 | config.py; topology.py / build_network | Exact set checks; Ubuntu net/dump and controller state | PLANNED | NOT STARTED |
-| T1-03 | Table 1 IP and MAC assignments, including /16 | p.1 Table 1; p.2 item 2 | config.py / host configuration | Exact address checks; Ubuntu dump | PLANNED | NOT STARTED |
-| T1-04 | OpenFlow 1.3 on every switch | p.2 item 3 | topology.py / switch configuration | Ubuntu protocol query and OF1.3 flow dump | PLANNED | NOT STARTED |
-| T1-05 | All hosts communicate in Task 1 baseline | p.2 item 4 | topology.py / lab-controller baseline | Ubuntu pingall | PLANNED | NOT STARTED |
-| T1-06 | Evidence of network creation using nodes, net, dump | p.2 Deliverables | topology.py; future report / deployment evidence | Capture all three actual command outputs | PLANNED | NOT STARTED |
-| T1-07 | Evidence of successful pingall | p.2 Deliverables | topology.py; future report / baseline evidence | Actual baseline pingall capture | PLANNED | NOT STARTED |
-| T1-08 | Evidence s1-s3 connect to Ryu and use OF1.3 | p.2 Deliverables | topology.py; controller / connections | Inspect each switch's live connection/protocol | PLANNED | NOT STARTED |
-| T1-09 | Installed switch forwarding-rule evidence | p.2 Deliverables | topology.py / baseline validation | Actual OpenFlow forwarding dump; no extra mandatory screenshot categories | PLANNED | NOT STARTED |
+| T1-01 | Use Mininet Python API in topology.py to deploy Fig.1 | p.2 Task 1 | topology.py / build_network, start_network, stop_network, main | Fake API/lifecycle tests passed; actual Mininet launch pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T1-02 | c0, s1-s3, h1-h8 and every Fig.1 link, remote controller connections | pp.1-2 Fig.1 / Task 1 item 1 | config.py; topology.py / build_network | Independent exact-set and API-argument tests passed; real net/dump and controller state pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T1-03 | Table 1 IP and MAC assignments, including /16 | p.1 Table 1; p.2 item 2 | config.py / HostConfig, NETWORK_CONFIG, validate_network_config | Independent Table 1 oracle and forwarded-argument tests passed; actual host addresses pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T1-04 | OpenFlow 1.3 on every switch | p.2 item 3 | topology.py / addSwitch protocols argument | OpenFlow13 validation/forwarding tests passed; actual negotiation/query pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING |
+| T1-05 | All hosts communicate in Task 1 baseline | p.2 item 4 | topology.py / lab-controller baseline | Ubuntu pingall not run | PLANNED | UBUNTU VALIDATION PENDING |
+| T1-06 | Evidence of network creation using nodes, net, dump | p.2 Deliverables | topology.py; future report / deployment evidence | Capture all three actual command outputs; not yet obtained | PLANNED | UBUNTU VALIDATION PENDING |
+| T1-07 | Evidence of successful pingall | p.2 Deliverables | topology.py; future report / baseline evidence | Actual baseline pingall capture not yet obtained | PLANNED | UBUNTU VALIDATION PENDING |
+| T1-08 | Evidence s1-s3 connect to Ryu and use OF1.3 | p.2 Deliverables | topology.py; controller / connections | Actual connection/protocol tests not run | PLANNED | UBUNTU VALIDATION PENDING |
+| T1-09 | Installed switch forwarding-rule evidence | p.2 Deliverables | topology.py / baseline validation | Actual OpenFlow dump not obtained; no extra mandatory screenshot categories | PLANNED | UBUNTU VALIDATION PENDING |
 
 ### Task 2 - SDN Controller Development and Policy Enforcement
 

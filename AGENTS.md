@@ -3,8 +3,11 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 0 only**. Python files contain module docstrings only.
-Phase 1 and all later phases require review and explicit user approval before starting.
+Current authorized scope: **Phase 1 only**, explicitly approved on 2026-11-23.
+Implement only Task 1 configuration/topology and local tests; later modules remain skeletons.
+The current instruction also authorizes the Phase 0 baseline commit, Phase 1 commit
+and push to origin/main after successful local checks. Phase 2 and all later phases
+require review and explicit user approval before starting.
 Never infer approval for the next phase from completion of the current one.
 
 The authoritative coursework source is `docs/reference/Coursework_II.pdf` (11 pages).
@@ -61,6 +64,16 @@ source conflicts rather than silently rewriting the coursework.
 - During Phase 0, no functions, classes, imports, constants, algorithms, handlers, executable statements, network operations, or test implementations are permitted in Python skeletons; only a short module docstring is allowed.
 
 ## Runtime and evidence safeguards for later approved phases
+
+All newly written or substantially modified Python code, including tests, must
+contain meaningful Chinese explanations from the start. Keep API names and
+standard English technical terms. Module docstrings explain responsibility,
+dependencies and module relationships; non-trivial classes explain purpose and
+important attributes; public function docstrings state parameters, return value,
+exceptions and side effects in a consistent format. Inline comments explain
+non-obvious decisions, source constraints, ports/DPIDs, injection and lifecycle
+failure behavior. Cite existing RTM IDs/PDF pages where useful. Avoid comments
+that merely repeat assignments. This rule applies to every later phase as well.
 
 Task 1 baseline all-host `pingall` uses the permitted laboratory learning switch;
 Task 2 replaces it with the team's controller and intentionally blocks h6 to h7.

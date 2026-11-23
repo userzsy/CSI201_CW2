@@ -1,1 +1,225 @@
-"""Planned centralized network and experiment configuration; Phase 0 skeleton only."""
+"""Task 1 的唯一网络配置来源，供 topology.py 构建 Mininet 网络。
+
+仅依赖 dataclasses、ipaddress 等 Python 标准库，可在 Windows 独立验证。
+主机取自原始 PDF p.1 Table 1，连线与控制器取自 p.2 Fig.1；本阶段不定义策略、
+流量、IDS 或性能参数。测试使用独立转录的原文数据核对本模块，避免自证。
+"""
+
+from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv4Interface
+import re
+from typing import Iterable, Optional, Tuple
+
+
+@dataclass(frozen=True)
+class HostConfig:
+    """主机配置：ip 保留 CIDR 前缀，attached_switch 供连线校验使用。
+
+    topology.py 将 name、ip 和 mac 原样传给 Mininet，不从主机名称推导地址。
+    """
+
+    name: str
+    ip: str
+    mac: str
+    attached_switch: str
+
+
+@dataclass(frozen=True)
+class SwitchConfig:
+    """交换机身份，供 topology.py 传给 OVSSwitch。
+
+    name 对应 Fig.1，dpid 是无分隔符的 16 位小写十六进制串。
+    """
+
+    name: str
+    dpid: str
+
+
+@dataclass(frozen=True)
+class LinkConfig:
+    """一条无向数据链路及两端端口；主机端为 None，交换机端为正整数。
+
+    topology.py 仅传入明确指定的端口，让 Mininet 正常分配主机接口编号。
+    """
+
+    node1: str
+    node2: str
+    node1_port: Optional[int] = None
+    node2_port: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class ControllerConfig:
+    """topology.py 注册 RemoteController 所需的 name、裸 IPv4 和 TCP port。
+
+    只描述外部端点，不拥有或启动 Ryu 进程。
+    """
+
+    name: str
+    ip: str
+    port: int
+
+
+@dataclass(frozen=True)
+class NetworkConfig:
+    """topology.py 的完整 Task 1 输入；tuple 与 frozen 成员保持配置不可变。
+
+    hosts/switches/links 保存声明顺序，controller 为外部 Ryu 端点，
+    openflow_protocol 使用 Mininet OVSSwitch 的协议字符串表示。
+    """
+
+    hosts: Tuple[HostConfig, ...]
+    switches: Tuple[SwitchConfig, ...]
+    links: Tuple[LinkConfig, ...]
+    controller: ControllerConfig
+    openflow_protocol: str
+
+
+# T1-02/T1-03：PDF p.1 Table 1 与 p.2 Fig.1 是地址和连接关系的原始依据。
+NETWORK_CONFIG: NetworkConfig = NetworkConfig(
+    hosts=(
+        HostConfig("h1", "10.0.1.11/16", "00:00:00:00:01:11", "s1"),
+        HostConfig("h2", "10.0.1.12/16", "00:00:00:00:01:12", "s1"),
+        HostConfig("h3", "10.0.2.21/16", "00:00:00:00:02:11", "s2"),
+        HostConfig("h4", "10.0.2.22/16", "00:00:00:00:02:12", "s2"),
+        HostConfig("h5", "10.0.2.23/16", "00:00:00:00:02:13", "s2"),
+        HostConfig("h6", "10.0.3.31/16", "00:00:00:00:03:11", "s3"),
+        HostConfig("h7", "10.0.3.40/16", "00:00:00:00:03:20", "s3"),
+        HostConfig("h8", "10.0.3.99/16", "00:00:00:00:03:99", "s3"),
+    ),
+    # PDF 未指定 DPID；1/2/3 的固定编码是工程选择，不能当作原文要求。
+    switches=(
+        SwitchConfig("s1", "0000000000000001"),
+        SwitchConfig("s2", "0000000000000002"),
+        SwitchConfig("s3", "0000000000000003"),
+    ),
+    # 保持 Fig.1 的链路集合；各交换机按本声明顺序独立从端口 1 递增编号。
+    links=(
+        LinkConfig("s1", "s2", 1, 1),
+        LinkConfig("s2", "s3", 2, 1),
+        LinkConfig("s1", "h1", 2),
+        LinkConfig("s1", "h2", 3),
+        LinkConfig("s2", "h3", 3),
+        LinkConfig("s2", "h4", 4),
+        LinkConfig("s2", "h5", 5),
+        LinkConfig("s3", "h6", 2),
+        LinkConfig("s3", "h7", 3),
+        LinkConfig("s3", "h8", 4),
+    ),
+    controller=ControllerConfig("c0", "127.0.0.1", 6633),
+    openflow_protocol="OpenFlow13",  # T1-04，PDF p.2 Task 1 item 3。
+)
+
+
+def _check_unique(values: Iterable[str], label: str) -> None:
+    """检查多个身份字段的唯一性，错误中保留重复值以便定位配置问题。"""
+    seen = set()
+    for value in values:
+        if value in seen:
+            raise ValueError(f"{label} 重复: {value!r}")
+        seen.add(value)
+
+
+def validate_network_config(config: NetworkConfig = NETWORK_CONFIG) -> None:
+    """纯 Python 校验网络配置，不创建任何网络资源。
+
+    参数: config 为 NetworkConfig，主机 ip 必须带 IPv4 CIDR 前缀。
+    返回: None，表示结构、地址、关联关系和端口均有效。
+    异常: ValueError，包含无效字段、重复标识或错误链路的信息。
+    副作用: 无；不导入 Mininet/Ryu，不修改输入，也不验证真实连通性。
+    """
+    if not isinstance(config, NetworkConfig):
+        raise ValueError("config 必须是 NetworkConfig")
+    for field, item_type in (
+        ("hosts", HostConfig), ("switches", SwitchConfig), ("links", LinkConfig)
+    ):
+        items = getattr(config, field)
+        if not isinstance(items, tuple) or not items:
+            raise ValueError(f"{field} 必须是非空 tuple")
+        if not all(isinstance(item, item_type) for item in items):
+            raise ValueError(f"{field} 必须只包含 {item_type.__name__}")
+    if not isinstance(config.controller, ControllerConfig):
+        raise ValueError("controller 必须是 ControllerConfig")
+
+    host_names = tuple(host.name for host in config.hosts)
+    switch_names = tuple(switch.name for switch in config.switches)
+    all_names = host_names + switch_names + (config.controller.name,)
+    for name in all_names:
+        if not isinstance(name, str) or not name or any(c.isspace() for c in name):
+            raise ValueError(f"节点名称必须是非空且不含空白的字符串: {name!r}")
+    _check_unique(host_names, "主机名称")
+    _check_unique(switch_names, "交换机名称")
+    # Mininet 的 nameToNode 是共享命名空间，跨角色重名同样不允许。
+    _check_unique(all_names, "节点名称")
+
+    addresses = []
+    macs = []
+    for host in config.hosts:
+        if not isinstance(host.ip, str) or "/" not in host.ip:
+            raise ValueError(f"{host.name}.ip 必须带 IPv4 CIDR 前缀: {host.ip!r}")
+        try:
+            addresses.append(str(IPv4Interface(host.ip).ip))
+        except ValueError as error:
+            raise ValueError(f"{host.name}.ip 无效: {host.ip!r}") from error
+        if not isinstance(host.mac, str) or not re.fullmatch(
+            r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", host.mac
+        ):
+            raise ValueError(f"{host.name}.mac 格式无效: {host.mac!r}")
+        macs.append(host.mac.lower())
+        if host.attached_switch not in switch_names:
+            raise ValueError(f"{host.name}.attached_switch 未知: {host.attached_switch!r}")
+    _check_unique(addresses, "主机 IPv4 地址")
+    _check_unique(macs, "MAC 地址")
+
+    for switch in config.switches:
+        if not isinstance(switch.dpid, str) or not re.fullmatch(r"[0-9a-f]{16}", switch.dpid):
+            raise ValueError(f"{switch.name}.dpid 必须是 16 位小写十六进制串")
+    _check_unique((switch.dpid for switch in config.switches), "DPID")
+
+    controller = config.controller
+    try:
+        if not isinstance(controller.ip, str):
+            raise ValueError("地址不是字符串")
+        IPv4Address(controller.ip)
+    except ValueError as error:
+        raise ValueError(f"controller.ip 必须是裸 IPv4 地址: {controller.ip!r}") from error
+    if type(controller.port) is not int or not 1 <= controller.port <= 65535:
+        raise ValueError("controller.port 必须是 1..65535 的整数")
+    if config.openflow_protocol != "OpenFlow13":
+        raise ValueError("openflow_protocol 必须是 OpenFlow13（PDF p.2）")
+
+    hosts = {host.name: host for host in config.hosts}
+    endpoints = set(host_names + switch_names)
+    seen_links = set()
+    used_ports = set()
+    linked_hosts = set()
+    for link in config.links:
+        for node in (link.node1, link.node2):
+            if not isinstance(node, str) or node not in endpoints:
+                raise ValueError(f"链路端点未知: {node!r}")
+        if link.node1 == link.node2:
+            raise ValueError(f"不允许自环链路: {link.node1}")
+        # 无向边反向声明也属于重复，不能仅比较声明顺序。
+        edge = frozenset((link.node1, link.node2))
+        if edge in seen_links:
+            raise ValueError(f"重复链路: {link.node1} -- {link.node2}")
+        seen_links.add(edge)
+        for node, peer, port in (
+            (link.node1, link.node2, link.node1_port),
+            (link.node2, link.node1, link.node2_port),
+        ):
+            if node in switch_names:
+                # bool 是 int 子类，但不能用 True 冒充交换机端口 1。
+                if type(port) is not int or port <= 0:
+                    raise ValueError(f"{node} 的交换机端口必须是正整数: {port!r}")
+                if (node, port) in used_ports:
+                    raise ValueError(f"交换机端口重复: {node}:{port}")
+                used_ports.add((node, port))
+            else:
+                if port is not None:
+                    raise ValueError(f"{node} 的主机端口应为 None，由 Mininet 分配")
+                if peer != hosts[node].attached_switch:
+                    raise ValueError(f"{node} 的链路必须连接 attached_switch")
+                linked_hosts.add(node)
+    if linked_hosts != set(host_names):
+        raise ValueError(f"主机缺少接入链路: {sorted(set(host_names) - linked_hosts)}")

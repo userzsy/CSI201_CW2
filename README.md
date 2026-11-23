@@ -2,14 +2,17 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 0 - Project initialization and architecture design.**
+**CURRENT STATUS: Phase 0 completed. Phase 1 local implementation completed;
+Ubuntu integration pending.**
 
 **CURRENT ENVIRONMENT: Windows local development only.**
 
-The Python files are docstring-only skeletons. They do not deploy or operate a network.
-Not yet completed: actual Mininet deployment, Ryu runtime validation, OpenFlow
-integration, real IDS experiments, and performance measurements. No network
-functionality has passed testing. Phase 1 requires explicit user approval.
+Codes/config.py and Codes/topology.py implement Task 1 configuration and the Mininet
+construction/lifecycle adapter. Both import on Windows without Mininet; 53 local
+standard-library tests pass. All other Python modules remain docstring-only
+skeletons. Not yet completed: actual Mininet deployment, Ryu runtime validation,
+OpenFlow integration, real IDS experiments and performance measurements. No real
+network functionality has passed testing. Phase 2 requires explicit user approval.
 
 ## Purpose and authoritative specification
 
@@ -60,16 +63,16 @@ no additional third-party package is assumed or authorized.
 
 | Required module | Planned responsibility |
 |---|---|
-| `topology.py` | Task 1 network creation, exact addresses/links, lifecycle |
+| `topology.py` | Implemented/local fake tests: Task 1 network construction, separate start/stop, lazy CLI; Ubuntu pending |
 | `controller.py` | Tasks 2/4 Ryu events, per-switch learning, policy, IDS, DROP/recovery |
 | `traffic_generator.py` | Task 3 ICMP, normal TCP, configurable high-rate h8 to h7 attempts |
 | `monitoring.py` | Task 3 flow/port statistics, CSV, two labeled time-series graphs |
 | `experiment.py` | Task 5 integration, functional checks, five independent runs and averages |
 
-Auxiliary modules are proposed engineering organization: `config.py` centralizes
-configuration; `policy.py` provides testable policy decisions; `flow_tracker.py`
-owns directional five-tuples, deduplication, and rate windows; `tcp_server.py`
-hosts the h7 TCP service; `__init__.py` enables package organization. All additional
+Auxiliary modules are engineering organization: `config.py` implements frozen
+Task 1 dataclasses, NETWORK_CONFIG and pure validation; `policy.py` will provide testable policy decisions; `flow_tracker.py`
+will own directional five-tuples, deduplication, and rate windows; `tcp_server.py`
+will host the h7 TCP service; `__init__.py` enables package organization. All additional
 submitted files must be described in the final report (p.6).
 
 Task 5 p.5 names `experiment.py`; the submission list p.6 names `Experiment.py`.
@@ -95,13 +98,17 @@ CSI201_CW2/
 |   |-- flow_tracker.py
 |   |-- tcp_server.py
 |   `-- results/.gitkeep
-|-- tests/.gitkeep
+|-- tests/
+|   |-- .gitkeep
+|   |-- test_config.py
+|   `-- test_topology_config.py
 |-- docs/
 |   |-- reference/Coursework_II.pdf
 |   |-- architecture.md
 |   |-- implementation-plan.md
 |   |-- interface-contracts.md
-|   `-- local-validation-log.md
+|   |-- local-validation-log.md
+|   `-- phase0-audit-report.md
 |-- Report/.gitkeep
 `-- Video/.gitkeep
 ```
@@ -115,8 +122,8 @@ evidence needed to execute and assess the coursework.
 
 | Phase | Scope | Approval boundary |
 |---|---|---|
-| 0 | Initialization, verified PDF, architecture, interfaces, RTM | Current scope; no business code |
-| 1 | Task 1 configuration and Mininet topology | Explicit approval required |
+| 0 | Initialization, verified PDF, architecture, interfaces, RTM | Completed; historical audit preserved |
+| 1 | Task 1 configuration and Mininet topology | Locally completed; Ubuntu validation pending |
 | 2 | Task 2 Ryu learning and enterprise policies | Explicit approval required |
 | 3 | Task 3 traffic generation and monitoring | Explicit approval required |
 | 4 | Task 4 IDS, mitigation, recovery | Explicit approval required |
@@ -127,13 +134,38 @@ See [implementation-plan.md](docs/implementation-plan.md) for acceptance criteri
 the full requirements traceability matrix (RTM), submission rules, and unresolved
 issues. See [architecture.md](docs/architecture.md) for design/risk decisions and
 [interface-contracts.md](docs/interface-contracts.md) for proposed public interfaces
-and schemas. These interfaces are designs, not implemented APIs.
+and schemas. config/topology contracts are implemented; later APIs remain designs.
 
-Windows development will use syntax/static checks and future standard-library
-`unittest` checks for pure configuration, policy, tracking, aggregation, and timing
-logic. Adapter fakes cannot prove actual OpenFlow behavior. Phase 0 validates only
-file presence, AST docstring-only structure, source integrity, and documentation.
-No local unit suite is implemented or executed yet.
+Windows checks use compileall and standard-library unittest. The current 53 tests
+cover independently transcribed source values, invalid configuration, dependency
+injection, API arguments, inventory and failure/cleanup behavior. Future pure
+policy/tracking/aggregation/timing tests remain deferred. Adapter fakes cannot
+prove actual OpenFlow behavior.
+
+```powershell
+python --version
+python -m compileall -q Codes tests
+python -m unittest discover -s tests -v
+```
+
+Use an existing Python interpreter; this session used bundled Python 3.12.14
+explicitly because the bare Windows python command resolves to an app alias.
+No packages or system-wide settings were changed. Full commands and results are in
+[local-validation-log.md](docs/local-validation-log.md#k-phase-1-local-validation).
+
+NETWORK_CONFIG is immutable. DPIDs encode s1/s2/s3 as 16-digit hex 1/2/3;
+switch ports are explicit and deterministic, host ports are allocated by Mininet.
+These are documented implementation choices. build_network returns built but not
+started; start_network starts and checks objects only; stop_network performs one
+cleanup attempt. main provides lazy CLI with finally cleanup, retaining primary
+failures and logging secondary cleanup errors. F-01/F-02 of the Phase 0 audit are
+resolved in the interface contract; its original report remains unchanged.
+
+Future authorized Ubuntu entry from repository root: `sudo python3 -m Codes.topology`
+(or `python3 topology.py` in Codes with appropriate privileges). It requires the
+external permitted Ryu baseline app already running at the configured endpoint.
+These launch commands have not been executed in the course VM. A successful
+start_network object check would still not prove controller connection or ping.
 
 Future approved Ubuntu validation must use the course VM. First inventory its
 Python/Ryu/Mininet/OVS and plotting tools without installing packages. Then capture

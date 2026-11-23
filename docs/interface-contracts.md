@@ -1,9 +1,9 @@
 # Proposed interfaces and data contracts
 
-**Design only.** No functions, classes, configuration constants, handlers, schemas,
-or examples here are implemented. All names/signatures/formats in this document
-are **B - proposed implementation decisions**, except the explicitly identified
-coursework fields/semantics. Authoritative source:
+**Phase 1 contract:** config.py and topology.py contracts below are frozen under
+the user's 2026-11-23 authorization. All later-module interfaces and data schemas
+remain unimplemented proposals. Names/signatures/formats are **B - engineering
+decisions**, except explicitly identified coursework fields/semantics. Authoritative source:
 [Coursework_II.pdf](reference/Coursework_II.pdf), especially pp.1-5.
 
 ## Shared conventions and ownership
@@ -18,8 +18,36 @@ coursework fields/semantics. Authoritative source:
 
 ## config.py
 
-Proposed public configuration groups are read-only mappings, passed to consumers.
-No group is instantiated in Phase 0.
+**Audit F-01 resolved before code implementation.** Task 1 uses the following
+frozen dataclasses; collections in the canonical NETWORK_CONFIG are tuples.
+
+| Structure | Exact typed fields |
+|---|---|
+| HostConfig | name: str; ip: str (IPv4 CIDR, including /16); mac: str; attached_switch: str |
+| SwitchConfig | name: str; dpid: str |
+| LinkConfig | node1: str; node2: str; node1_port: int or None; node2_port: int or None |
+| ControllerConfig | name: str; ip: str (bare IPv4); port: int |
+| NetworkConfig | hosts: tuple of HostConfig; switches: tuple of SwitchConfig; links: tuple of LinkConfig; controller: ControllerConfig; openflow_protocol: str |
+
+`NETWORK_CONFIG: NetworkConfig` is the single runtime source of Task 1 values.
+`validate_network_config(config: NetworkConfig = NETWORK_CONFIG) -> None` is pure:
+it raises informative ValueError for invalid types/values, duplicate identifiers
+or addresses, incorrect link/attachment/port structure, controller or protocol.
+It performs no imports of Mininet/Ryu and no I/O. This structural validator does
+not embed a second copy of the coursework topology; tests provide an independent
+Table 1/Fig.1 oracle for the canonical values.
+
+DPIDs are lowercase 16-digit hexadecimal strings without separators: s1/s2/s3
+use 0000000000000001/0000000000000002/0000000000000003. These are implementation
+choices, not values prescribed by the PDF. Link declaration order is s1-s2,
+s2-s3, s1-h1, s1-h2, s2-h3, s2-h4, s2-h5, s3-h6, s3-h7, s3-h8. A switch's
+ports increase from 1 in that order; host-side ports are None and omitted from
+Mininet arguments. Result: s1 ports 1=s2, 2=h1, 3=h2; s2 ports 1=s1, 2=s3,
+3=h3, 4=h4, 5=h5; s3 ports 1=s2, 2=h6, 3=h7, 4=h8. No data link is changed.
+
+Only these five structures, NETWORK_CONFIG and its validator are implemented in
+Phase 1. The Phase 0 groups below remain a future responsibility map; they are
+not additional exported objects, policies, IDS defaults or runtime parameters.
 
 | Group | Fields / meaning | Provenance |
 |---|---|---|
@@ -33,7 +61,7 @@ No group is instantiated in Phase 0.
 | EXPERIMENT | run count 5, authorized latency client, packet_rate_pps, attempt_rate_per_s, duration_s, destination host, tcp_dst_port, payload size, timing/probe policy | Run count explicit p.5; configurable traffic fields p.3; remaining values proposed |
 | FLOW_RULES | dynamic_idle_timeout_s=5, persistent table-miss, forwarding/policy/mitigation priorities, role cookies | idle5 exception explicit p.3; cookie and numeric priority design proposed |
 
-Do not choose undefined numbers merely to make configuration appear complete.
+Do not choose undefined later-phase numbers merely to make configuration appear complete.
 Select values in the applicable approved phase and record rationale. Validate
 uniqueness of source addresses/links; interval/duration/rate positivity; port range;
 and mitigation priority above forwarding. Changing the course endpoint or addresses
@@ -42,16 +70,48 @@ distinct; they cannot be substituted silently (C-13).
 
 ## topology.py
 
-| Proposed interface | Inputs | Output / responsibility |
-|---|---|---|
-| build_network(config) | Source network config; optional explicit adapter seam for local tests | Started Mininet network handle; exact c0, s1-s3, h1-h8, links, addresses and OF1.3 |
-| main() | Future CLI/config selection | Standalone topology entry; keep network available for required Mininet commands; cleanup on exit |
+**Audit F-02 resolved before code implementation.** TopologyDependencies is a
+frozen dataclass with mininet_factory: Callable[..., Any],
+remote_controller_class: type, switch_class: type and host_class: type.
+The real mapping is Mininet, RemoteController, OVSSwitch and Host. Any is limited
+to the external/fake Mininet boundary so Windows need not import Mininet types.
 
-build_network either returns a started owned network or cleans up partially
-created owned resources on failure. Caller's experiment cleanup stops the returned
-network exactly once. No controller subprocess is started implicitly by
-build_network: c0 is a RemoteController endpoint. Task 1 manual baseline uses the
-permitted lab Ryu app; later experiment starts the team's app.
+| Frozen interface | Inputs | Output / responsibility |
+|---|---|---|
+| build_network(config: NetworkConfig = NETWORK_CONFIG, dependencies: TopologyDependencies or None = None) -> Any | Validate first, then injected dependencies or lazy real imports | Built but NOT started network; create c0/switches/hosts/links and call net.build() |
+| start_network(net: Any) -> None | Network returned by build_network | Call net.start(), then check configured host/switch/controller names and counts |
+| stop_network(net: Any) -> None | Owned network, including partially built/started object | Single cleanup entry; at most one actual net.stop() attempt per object |
+| main() -> None | No parameters | Build, start, lazy Mininet CLI, finally cleanup; exceptions propagate to a nonzero script exit |
+
+Mininet is constructed with controller=None, build=False and waitConnected=False;
+classes are injected explicitly, then node/link parameters come only from config.
+Switch ends have explicit port1/port2; host ends omit those arguments. Importing
+the module never imports Mininet. Missing lazy dependencies raise RuntimeError
+with the ImportError chained; invalid configuration raises ValueError before any
+allocation/import. Both package entry `python -m Codes.topology` and direct script
+imports are supported without changing system paths.
+
+The returned native object carries private lifecycle metadata: its config,
+stop-attempt flag and optional stop error. start_network rejects non-owned or
+already-cleaned objects; startup exceptions/inventory mismatch trigger best-effort
+stop. Inventory success means only start() returned and expected object names/counts
+exist, NOT Ryu connection, OpenFlow negotiation, installed flows or ping success.
+No waitConnected/ping is performed. Controller c0 denotes an external Ryu endpoint;
+the topology never starts a Ryu subprocess or implements its forwarding.
+
+After partial build/start failure, cleanup errors are logged and the exact original
+exception is re-raised, including interruption. stop_network on the normal path
+propagates cleanup errors; after a successful stop, further calls do nothing. After
+a failed stop, further explicit calls re-raise the recorded error without another
+destructive stop attempt. A main finally block always enters cleanup for an owned
+returned object; if an earlier failure is active it preserves that failure and
+does not retry an already attempted stop. A CLI exception also keeps precedence
+over a secondary cleanup error. Native constructor failure before it returns an
+object cannot be cleaned by this caller because no handle was acquired.
+
+Future experiment.start_system must call build_network then start_network, and
+use stop_network at shutdown; it separately owns readiness/connected-switch tests.
+Task 1 baseline runtime evidence may use the permitted lab Ryu learning switch.
 
 ## policy.py
 

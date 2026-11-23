@@ -1,6 +1,7 @@
-# NetGuardian architecture - Phase 0 design
+# NetGuardian architecture - Phase 0 design with Phase 1 implementation
 
-No software behavior described here is implemented. The original
+Phase 1 implements config.py and topology.py locally; their current contract is
+recorded in section B. The later-phase behavior remains a design proposal. The original
 [PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
 coursework requirement; **B** denotes a proposed engineering decision; **C** denotes
 an unresolved issue. Page references use physical/printed PDF pages, 1-11.
@@ -30,6 +31,7 @@ Administration, Staff & Engineering, and Services & Guest, each labeled
 routers, gateways, switch IP addresses, or extra links. Switch port numbers/DPIDs
 are not prescribed; **B** assign stable explicit DPIDs and ports later in config
 and verify the actual `net`/`dump` output before using any ingress mapping.
+Phase 1 freezes the proposed DPIDs/ports as described below; they are not PDF values.
 
 **A - p.3 Table 2.** IPv4 communication from h1/h2 (Administrators), h3/h4 (Staff),
 and h5 (Engineering) to h7 is allowed; h6 (Guest) to h7 is denied. h6 must still
@@ -41,15 +43,51 @@ list h8; this default is a design proposal, supported by Task 4's test needs.
 
 | Module | Responsibility | Planned collaborators / boundary |
 |---|---|---|
-| `topology.py` | Mininet network construction and lifecycle (Task 1) | config; returns a started network to experiment; Mininet import stays in adapter |
+| `topology.py` | Implemented: Mininet construction and separate start/stop lifecycle (Task 1); locally tested with fakes | config; returns a built, NOT started network; experiment later calls start_network; imports stay lazy |
 | `controller.py` | One Ryu app: Packet_In, MAC learning, policy, Flow_Mod, Packet_Out, IDS, mitigation (Tasks 2/4) | config, policy, flow_tracker, monitoring; owns all datapath sends and Ryu handlers |
 | `traffic_generator.py` | ICMP and normal/high-rate TCP (Task 3) | config; launches bounded processes through Mininet host handles; tcp_server receives TCP |
 | `monitoring.py` | Poll scheduling advice, reply processing, flow/port CSV, interval summaries, graphs (Task 3) | controller supplies stats events; standard-library pure aggregation; plotting adapter chosen from VM tools |
 | `experiment.py` | Start/verify/measure/collect/clean up; five independent runs (Task 5) | config, topology, traffic_generator, tcp_server, completed monitoring outputs; manages controller subprocess |
-| `config.py` | Exact source network constants plus distinct proposed runtime parameters | all modules; no Ryu or Mininet import |
+| `config.py` | Implemented: exact Task 1 network data and pure validation; later runtime parameter groups deferred | topology and local tests; no Ryu or Mininet import |
 | `policy.py` | Pure IPv4 policy evaluation and decision/reason | controller; config policies; no OpenFlow object construction |
 | `flow_tracker.py` | Pure directional TCP keys, run-scoped dedup, first-seen windows and statistics confirmation | controller; no network I/O |
 | `tcp_server.py` | Bounded TCP service in h7 namespace | experiment lifecycle and traffic_generator clients; standard-library sockets in future implementation |
+
+### Phase 1 contracts and current validation boundary
+
+Audit F-01/F-02 are resolved under the user's explicit Phase 1 authorization.
+Five frozen dataclasses (HostConfig, SwitchConfig, LinkConfig, ControllerConfig,
+NetworkConfig) and tuple collections form NETWORK_CONFIG, the only runtime
+topology definition. HostConfig.ip includes the Table 1 /16 prefix; controller.ip
+is a bare IPv4 address. validate_network_config checks structures, unique names,
+normalized IP/MAC identity, IPv4 prefixes, MAC/DPID syntax, attachments, endpoints,
+undirected duplicate/self links, switch ports, controller and OpenFlow13 before
+any allocation. Later policies, traffic, IDS and experiment parameters are absent.
+
+DPIDs are 16 lowercase hex digits: s1=0000000000000001,
+s2=0000000000000002, s3=0000000000000003. Each switch's positive ports are
+assigned in the existing link declaration order (s1-s2, s2-s3, then host links).
+s1: 1=s2, 2=h1, 3=h2; s2: 1=s1, 2=s3, 3=h3, 4=h4, 5=h5;
+s3: 1=s2, 2=h6, 3=h7, 4=h8. Host-side None ports are omitted from Mininet API
+calls. DPIDs and port numbers are documented engineering choices.
+
+TopologyDependencies injects the Mininet factory and RemoteController/OVSSwitch/
+Host classes. Real imports occur only on demand. build_network validates first,
+creates a network with controller=None/build=False/waitConnected=False, adds all
+objects/links, calls build, and returns without start. start_network calls start
+and verifies expected object names/counts. Success does not mean Ryu connection,
+OpenFlow negotiation or ping success; none is tested here. stop_network attempts
+native stop once and records its outcome. main lazily enters CLI with finally
+cleanup. A build/start/CLI failure keeps its original exception; a secondary cleanup
+failure is logged. Normal cleanup failures propagate; repeated cleanup does not
+silently turn a recorded failure into success. Constructor failures before a handle
+is returned remain the factory's responsibility.
+
+The two standard-library test modules cover configuration oracles, invalid input,
+API arguments, fake inventory and lifecycle failure cases. Real Ubuntu Mininet,
+OVS/OpenFlow connections and all Task 1 command/ping/flow evidence remain pending.
+See [interface-contracts.md](interface-contracts.md) for final signatures and
+[local-validation-log.md](local-validation-log.md#k-phase-1-local-validation) for executed checks.
 
 **B - process model.** Mininet/orchestration runs in one privileged process;
 `ryu-manager` runs controller.py in another process on the same Ubuntu VM. The

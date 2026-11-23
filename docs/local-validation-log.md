@@ -1,4 +1,8 @@
-# Local validation log - Phase 0
+# Local validation log - Phase 0 and Phase 1
+
+Sections A-J and the original handoff inventory below are the preserved historical
+Phase 0 record. Current Phase 1 results are appended in section K; older statements
+about skeletons, untracked files and no commit/push describe that earlier boundary.
 
 Date: **2026-11-23**, user timezone Asia/Shanghai. Scope: Windows local
 initialization/design only. These are fresh checks from this session, not archived
@@ -170,3 +174,87 @@ in the architecture/plan; no conflict has been silently corrected in the PDF.
 
 **Stop at Phase 0.** Do not implement Task 1, create any runtime functionality,
 commit, push or start Phase 1 without the corresponding explicit user approval.
+
+## K. Phase 1 local validation
+
+Date: **2026-11-23**, Asia/Shanghai. User explicitly authorized Task 1 implementation,
+the Phase 0 baseline commit, one Phase 1 commit, and push after successful checks.
+This section records executed local checks before sealing the Phase 1 commit;
+the final Git commit hash/push outcome are reported in the session handoff.
+
+### Environment and commands
+
+Existing bundled Python **3.12.14**, Windows, executable:
+`C:\Program Files\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1119-907-0_26.1119.907.0_x64__3k8sg7r9htsxt\dependencies\python\python.exe`.
+Bare python initially resolved to the Windows app alias. Initial checks invoked
+this existing interpreter by absolute path. The final canonical command run
+prepended its directory to PATH only inside the temporary command process and set
+PYTHONIOENCODING=utf-8 there for readable Chinese output; no system-wide setting
+was changed and no interpreter/package was installed.
+
+From `D:\Campus\CSI201_CW2`:
+
+```powershell
+python --version
+python -m compileall -q Codes tests
+python -m unittest discover -s tests -v
+```
+
+Final code run: compile exit 0; unittest exit 0, **53 tests passed, 0 failures,
+0 errors, 0 skips**, 0.409 seconds. There are 25 configuration tests and 28
+topology/import/lifecycle tests; parameterized subtests cover further cases without
+inflating that method count. The first run passed 52 tests; adding reverse-endpoint
+coverage and direct-directory import checks produced 53, and the full suite was
+rerun after the last code/docstring change. No failed test was ignored.
+
+### Executed checks
+
+| Check ID | Description | Execution method | Result | Date | Notes |
+|---|---|---|---|---|---|
+| P1-REPO | Correct root/main/origin and empty remote; Git identity already configured | git rev-parse/status/branch/remote/ls-remote; git config user.name/user.email | PASS | 2026-11-23 | 23 intended Phase 0 files, no unexpected user file; no invented identity |
+| P1-BASE | Preserve original Phase 0 before code edits | Scoped git add; cached whitespace/stat/inventory check; baseline commit | PASS | 2026-11-23 | 446745f27fa0b41f5084e425a445ac6f6de70d5f, message chore: initialize CSI201 CW2 Phase 0 baseline; no push at baseline stage |
+| P1-PDF | Re-read source and compare actual configuration | pypdf all 11 page texts; in-memory Poppler review pp.1-2; Table 1/Fig.1 literal checks | PASS - source review | 2026-11-23 | Eight exact /16 IP/MAC pairs; s1-s2-s3 and host attachments; c0 127.0.0.1:6633; PDF hash remains D0D4A11F04DB0F58383AC24FF52AF58B3DC6B4262EDCCFADC7A4DB8B75D6C941 |
+| P1-CONTRACT | Resolve audit F-01/F-02 before module implementation | Interface agreement and actual code signature/ownership comparison | PASS - local contract | 2026-11-23 | Frozen dataclasses/tuples; deterministic DPIDs/ports; injectable factory/classes; built-not-started return; separate start/stop; precise failure precedence |
+| P1-COMPILE | Syntax/compilation | python -m compileall -q Codes tests | PASS, exit 0 | 2026-11-23 | Compiles all Codes/tests, including untouched skeletons; generated caches ignored |
+| P1-CONFIG | Canonical data and invalid input tests | tests/test_config.py, 25 unittest methods | LOCALLY TESTED, 25 passed | 2026-11-23 | Independent PDF oracle, immutable config, IP/MAC/names/DPIDs/ports/endpoints/controller/protocol and attachment failures |
+| P1-TOPOLOGY | API arguments and lifecycle without installed Mininet | tests/test_topology_config.py, 28 unittest methods | LOCALLY TESTED, 28 passed | 2026-11-23 | Fakes only; all stages, inventory defects, constructor/build/start/CLI/stop errors, secondary-error logging, interruption and idempotent stop |
+| P1-IMPORT | Import isolation and deferred dependency/CLI boundaries | Guarded fresh subprocesses for Codes imports and direct-directory imports; fake sys.modules for lazy loaders | PASS | 2026-11-23 | No real Mininet/Ryu import or CLI executed; no network resources touched |
+| P1-STATIC | Annotation/docstring/dependency/source-of-truth review | AST, inspect.signature and import-state assertions | PASS | 2026-11-23 | 87 documented class/function definitions in four new/modified Python files; all 75 function definitions have return annotations; primary explanations Chinese; no duplicate addresses in topology.py |
+| P1-SCOPE | Preserve PDF, historical audit and eight other Python files | Compare against Phase 0 baseline and AST skeleton inspection | PASS | 2026-11-23 | audit report untouched; only config/topology implemented; no later policy/controller/traffic/monitoring/IDS/evaluation logic |
+
+Source values in the tests are deliberately independent expected values, not
+runtime configuration duplication. FakeMininet is a call recorder, not a substitute
+network simulator. Actual Mininet factory, switch or host operations have not
+been executed. Public API review additionally consulted the official
+[Mininet implementation](https://github.com/mininet/mininet/blob/master/mininet/net.py),
+[OVSSwitch API](https://mininet.org/api/classmininet_1_1node_1_1OVSSwitch.html), and
+[RemoteController API](https://mininet.org/api/classmininet_1_1node_1_1RemoteController.html)
+for argument/lifecycle semantics, not for a claim about the course VM's installed version.
+
+### Files and remaining evidence
+
+Created: tests/test_config.py and tests/test_topology_config.py.
+Modified: Codes/config.py, Codes/topology.py, AGENTS.md, README.md,
+docs/architecture.md, docs/implementation-plan.md, docs/interface-contracts.md and
+this validation log. AGENTS changes record current authorization and the user's
+mandatory Chinese code-comment/docstring standard for this and future phases.
+No .gitignore change was needed. The required original PDF is tracked.
+
+Task 1 RTM rows T1-01 through T1-04 now show IMPLEMENTED with LOCALLY TESTED /
+UBUNTU VALIDATION PENDING; T1-05 through T1-09 still need actual evidence. Tasks
+2-5 and submission rows retain their previous statuses; no complete Task 1 is
+VERIFIED. A successful start_network means only start returns and all configured
+objects exist, not controller connectivity, OpenFlow operation or ping.
+
+Still pending in the supplied Ubuntu environment: real Mininet build/start/stop,
+nodes/net/dump, all-host baseline pingall with the permitted lab controller,
+s1-s3 Ryu connections, OpenFlow 1.3 configuration/negotiation and installed-rule
+evidence. No runtime screenshot, CSV, graph or measurement is fabricated. No
+Ubuntu/WSL/Docker environment, package install or network/OS setting change.
+
+The four MAJOR later-phase audit findings remain unresolved on their original
+schedule: tuple reuse/retention, mitigation state/error/idempotency, effective-block
+observation ownership/timing, and required-roster statistics completeness. Also
+retain the experiment/Experiment submission spelling question. None is silently
+implemented in Phase 1. **Stop after local completion, the authorized two commits
+and GitHub synchronization; do not start Phase 2.**
