@@ -2,6 +2,8 @@
 
 依赖标准库 unittest/dataclasses 和 Codes.config；不导入 Mininet/Ryu。
 正向测试追踪 T1-02/03/04，负向测试检查传给 topology.py 前的配置边界。
+
+RTM：T1-02/03/04；独立原文oracle只核对配置，不证明网络运行。
 """
 
 from dataclasses import FrozenInstanceError, replace

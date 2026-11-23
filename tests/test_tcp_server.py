@@ -1,4 +1,7 @@
-"""Task 3 TCP 服务测试：使用内存客户端与假 listener，不打开真实监听端口。"""
+"""Task 3 TCP 服务测试：使用内存客户端与假 listener，不打开真实监听端口。
+
+RTM：T3-03/04及T5-01；内存协议/线程与mock进程清理，不证明真实h7可达。
+"""
 
 import io
 import json
@@ -94,6 +97,18 @@ class ServerTests(unittest.TestCase):
         self.assertIn('"payload_bytes": 6','\n'.join(logs.output))
         self.assertEqual(service.clients,set())
 
+    def test_accept_thread_error_survives_listener_cleanup_failure(self) -> None:
+        """T3-03：accept线程启动与listener关闭同时失败，保留原始启动异常并记录清理错误。"""
+        listener = FakeListener(('10.0.3.40',5001),server._Handler)
+        listener.server_close = Mock(side_effect=OSError('fixture listener cleanup failed'))
+        service = server.TCPService('10.0.3.40',5001,Mock(return_value=listener))
+        failure = RuntimeError('fixture accept thread start failed')
+        with patch.object(server.threading.Thread,'start',side_effect=failure), \
+                self.assertLogs(server.LOGGER,level='ERROR'), self.assertRaises(RuntimeError) as caught:
+            service.start()
+        self.assertIs(caught.exception,failure)
+        self.assertTrue(service.stopping.is_set())
+
     def test_idle_timeout_preserves_persistent_client(self) -> None:
         """低速持久连接空闲时继续等待，socket timeout 不破坏下一次消息。"""
         client = self.handle(self.service(),[socket.timeout(),b'x\n',b''])
@@ -178,4 +193,34 @@ class ServerTests(unittest.TestCase):
         server.stop_server(process)
         process.terminate.assert_called_once()
         process.kill.assert_called_once()
+        self.assertTrue(process.stdout.closed)
+
+    def test_ready_thread_start_failure_still_reaps_owned_process(self) -> None:
+        """T3-03/T5-01：READY reader无法启动时，已popen的h7服务仍须终止并关闭stdout。"""
+        failure = RuntimeError('fixture reader start failed')
+        process = Mock(stdout=io.StringIO())
+        process.poll.return_value = None
+        host = SimpleNamespace(name='h7',popen=Mock(return_value=process))
+        with patch.object(server.threading.Thread,'start',side_effect=failure), self.assertRaises(RuntimeError) as caught:
+            server.start_server(host)
+        self.assertIs(caught.exception,failure)
+        process.terminate.assert_called_once()
+        self.assertTrue(process.stdout.closed)
+
+    def test_readiness_error_survives_secondary_process_cleanup_failure(self) -> None:
+        """T3-03：损坏READY是原始错误，终止失败不得覆盖它，stdout仍须关闭。"""
+        process = Mock(stdout=io.StringIO('not-json'))
+        host = SimpleNamespace(name='h7',popen=Mock(return_value=process))
+        with patch.object(server,'_stop_process',side_effect=OSError('fixture cleanup failed')), \
+                self.assertLogs(server.LOGGER,level='ERROR'), self.assertRaises(json.JSONDecodeError):
+            server.start_server(host)
+        self.assertTrue(process.stdout.closed)
+
+    def test_stop_closes_stdout_when_process_cleanup_raises(self) -> None:
+        """T3-03/T5-01：子进程停止失败仍要关闭拥有的输出句柄，并传播清理错误。"""
+        process = Mock(stdout=io.StringIO())
+        failure = OSError('fixture stop failed')
+        with patch.object(server,'_stop_process',side_effect=failure), self.assertRaises(OSError) as caught:
+            server.stop_server(process)
+        self.assertIs(caught.exception,failure)
         self.assertTrue(process.stdout.closed)

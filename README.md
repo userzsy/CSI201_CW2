@@ -2,8 +2,8 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 0 completed. Phases 1-5 local implementation completed;
-Ubuntu integration pending.**
+**CURRENT STATUS: Phases 1-5 implemented; Phase 6 final local audit/code freeze completed.
+Ubuntu network validation and real performance evaluation remain pending.**
 
 **CURRENT ENVIRONMENT: Windows local development only.**
 
@@ -14,10 +14,10 @@ load it using test-only API/parsed-header stubs. Task 3 traffic/server/monitorin
 uses the standard library and namespace adapters. Task 4 adds pure flow tracking,
 confirmed-generation IDS and scoped automatic mitigation. Task 5 now coordinates
 owned processes, policy-aware functional checks and five independent performance
-runs. All 266 local tests pass; orchestration uses mocks and temporary directories.
+runs. All 276 local tests pass; orchestration uses mocks and temporary directories.
 Not yet completed: actual Mininet deployment, Ryu runtime validation,
 OpenFlow integration, real IDS experiments and performance measurements. No real
-network functionality has passed native testing. Phase 6 requires explicit approval.
+network functionality has passed native testing. Phase 6 is complete; stop before environment setup or final submission production.
 
 ## Purpose and authoritative specification
 
@@ -126,6 +126,7 @@ CSI201_CW2/
 |   |-- implementation-plan.md
 |   |-- interface-contracts.md
 |   |-- local-validation-log.md
+|   |-- phase6-final-code-audit.md
 |   `-- phase0-audit-report.md
 |-- Report/.gitkeep
 `-- Video/.gitkeep
@@ -146,7 +147,7 @@ evidence needed to execute and assess the coursework.
 | 3 | Task 3 traffic generation and monitoring | Locally completed; Ubuntu validation pending |
 | 4 | Task 4 IDS, mitigation, recovery | Locally completed; Ubuntu validation pending |
 | 5 | Task 5 integration and five-run evaluation | Locally completed; real functional/five-run evidence pending |
-| 6 | Complete local code review and validation | Explicit approval required |
+| 6 | Final local audit and code freeze | Completed with documented runtime/partial-requirement conditions |
 
 See [implementation-plan.md](docs/implementation-plan.md) for acceptance criteria,
 the full requirements traceability matrix (RTM), submission rules, and unresolved
@@ -155,7 +156,7 @@ issues. See [architecture.md](docs/architecture.md) for design/risk decisions an
 and schemas. config/topology/policy/Task 2 controller contracts are implemented;
 Task 3-5 APIs are implemented as documented; real course-VM execution is pending.
 
-Windows checks use compileall and standard-library unittest. The current 266 tests
+Windows checks use compileall and standard-library unittest. The current 276 tests
 cover independently transcribed source values, invalid configuration, dependency
 injection, API arguments, inventory/failure cleanup, pure policies and controller
 matching/buffers/MAC/disconnection behavior, traffic/server lifecycle and monitoring.
@@ -429,6 +430,28 @@ recovery. Demonstrate full functionality once and measure four metrics over **fi
 independent runs**, reporting every run and each metric's mean (p.5). Preserve raw
 evidence; label failed/missing measurements honestly. No VM, WSL, Docker, or network
 environment is created in this phase.
+
+## Phase 6 audit and local freeze
+
+The [final audit](docs/phase6-final-code-audit.md) and
+[validation logP](docs/local-validation-log.md#p-phase-6-final-local-audit) record
+all94 RTM checks, architecture/interface/comment review and scoped regressions.
+Ten new tests cover pacing-clock crossing, READY/accept-thread and secondary
+cleanup failures, cached worker errors, actual-connect probe classification and
+wrong-command ACK timeout. Existing ACK testing now exercises the actual handshake.
+Every test module identifies its RTM scope; code comments are primarily Chinese.
+
+LOCAL CODE IMPLEMENTATION: **COMPLETED, SUBJECT TO AUDIT RESULTS.**
+UBUNTU NETWORK VALIDATION: **PENDING.**
+REAL PERFORMANCE EVALUATION: **PENDING.**
+FINAL REPORT AND VIDEO: **PENDING.**
+
+T3-04 remains partially satisfied: normal TCP pacing controls requested application
+messages/s, with achieved wire packet pps unverified and not guaranteed. The audit
+preserves this historical F-07 gap. No real OpenFlow/IDS/five-run result is VERIFIED.
+The worker now records connect_attempted, so local socket/bind errors cannot pass
+as h8 blocking evidence. No report, video, submission ZIP or experimental data was
+created. The final filename-case question remains open. Stop after Phase6.
 
 ## Final submission, separate from the development repository
 

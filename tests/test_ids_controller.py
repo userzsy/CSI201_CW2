@@ -1,4 +1,7 @@
-"""Task 4 控制器/告警单测：真实 handler 配假 Ryu、datapath/clock，CSV 只写 temp。"""
+"""Task 4 控制器/告警单测：真实 handler 配假 Ryu、datapath/clock，CSV 只写 temp。
+
+RTM：T4-01..12/15，支持T4-13/14的事件契约；真实安全证据与阈值校准仍待Ubuntu。
+"""
 
 import csv
 from datetime import datetime

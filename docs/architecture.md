@@ -1,4 +1,4 @@
-# NetGuardian architecture - Phase 0 design with Phase 1-4 implementation
+# NetGuardian architecture - Phases 1-5 implementation, Phase 6 local audit
 
 Phases 1-4 implement network/topology, policy/Ryu app, traffic/server/monitoring
 and IDS/mitigation; Phase 5 implements system orchestration and performance
@@ -45,8 +45,8 @@ locally tested, supported by Task 4's test needs. Real access remains unverified
 
 | Module | Responsibility | Planned collaborators / boundary |
 |---|---|---|
-| `topology.py` | Implemented: Mininet construction and separate start/stop lifecycle (Task 1); locally tested with fakes | config; returns a built, NOT started network; experiment later calls start_network; imports stay lazy |
-| `controller.py` | Task 2 plus Task 3 single cooperative stats poller and flow/port reply adapters; local API-stub tests only | config/policy/monitoring; sole datapath/event owner; Task 4 tracker/mitigation/events integrated; Task 5 deferred |
+| `topology.py` | Implemented: Mininet construction and separate start/stop lifecycle (Task 1); locally tested with fakes | config; returns a built, NOT started network; experiment calls start_network; imports stay lazy |
+| `controller.py` | Task 2 plus single stats poller, Task 4 tracker/mitigation and Task 5 runtime hooks; local API-stub tests only | config/policy/monitoring/flow_tracker/runtime; sole datapath/event owner |
 | `traffic_generator.py` | Implemented ICMP, persistent TCP and distinct-source-port TCP | config; bounded Host.popen argv workers in source namespace; TCP server receives line-framed messages |
 | `monitoring.py` | Implemented multipart assembly, flow/port CSV, interval summaries and standard-library SVG | controller supplies correlated requests/replies; fixed required roster; reset-aware host-ingress deltas |
 | `experiment.py` | Start/verify/measure/collect/clean up; five independent runs (Task 5) | config, topology, traffic_generator, tcp_server, completed monitoring outputs; manages controller subprocess |
@@ -54,6 +54,8 @@ locally tested, supported by Task 4's test needs. Real access remains unverified
 | `policy.py` | Implemented pure PolicyAction/PolicyDecision/check_policy | resolves IPv4 hosts from config; no Ryu/Mininet import or OpenFlow construction |
 | `flow_tracker.py` | Implemented immutable TCP keys, generation lifecycle, SYN candidates/statistics confirmation and fixed-window rates | controller; pure Python, no Ryu/I/O |
 | `tcp_server.py` | Implemented h7 line-framed standard-library TCP service, per-client threads and explicit start/stop | Host.popen process readiness; traffic clients; no real local sockets tested |
+| `runtime.py` | Shared run manifest/status/control/event and listener helpers | config only; no process launch or import-time I/O |
+| `__init__.py` | Package marker | No executable initialization or network imports |
 
 ### Phase 1 contracts and current validation boundary
 
@@ -65,7 +67,7 @@ is a bare IPv4 address. validate_network_config checks structures, unique names,
 normalized IP/MAC identity, IPv4 prefixes, MAC/DPID syntax, attachments, endpoints,
 undirected duplicate/self links, switch ports, controller and OpenFlow13 before
 any allocation. This records Phase 1; Phase 2 adds only the policy/rule constants
-below. Phase 3 settings remain; Phase 4 appends initial IDS settings below. Task 5 parameters remain absent.
+below. Phase 3/4 settings remain; Phase 5 adds ExperimentConfig as documented in the contracts.
 
 DPIDs are 16 lowercase hex digits: s1=0000000000000001,
 s2=0000000000000002, s3=0000000000000003. Each switch's positive ports are
@@ -267,7 +269,7 @@ Required external dependencies remain in runtime adapters. Pure config, policy,
 tracking, and aggregation are designed for Windows `unittest`. Local fakes do not
 prove Ryu event timing, Mininet namespaces, OVS rules, or wire behavior.
 
-## C. Proposed data flows
+## C. Implemented data flows, native validation pending
 
 1. **MAC learning/forwarding (A p.3; B ordering).** Switch feature event installs
    persistent table-miss to controller. Packet_In identifies datapath/input port,
@@ -439,3 +441,29 @@ and threshold in the final report. No live defaults are implemented in Phase 0.
 These are recorded decisions/questions, not altered coursework requirements. None
 blocks writing the Phase 0 design, but affected choices must be reviewed before
 their implementation or measurement. No runtime functionality has been verified.
+
+## F. Phase 6 local audit and freeze
+
+The [final local audit](phase6-final-code-audit.md) checks all modules, tests and94
+requirements against all11 source pages. The import graph is acyclic: config is
+the data root; pure policy/tracker/monitoring/runtime do not import controller;
+experiment owns orchestration and consumes those modules through existing seams.
+TCPService intentionally reuses traffic namespace/process helpers. No second
+topology, IDS counter, scheduler, real-network substitute or new dependency is added.
+
+Demonstrated fixes keep pacing sleep nonnegative across clock-read scheduling,
+protect h7 resources if READY-reader startup fails, preserve original startup
+errors and stdout cleanup, cache failed TrafficJob cleanup and reject local bind
+errors as h8 blocking evidence. The worker now records connect_attempted separately
+from connected; only actual connect attempts qualify for the functional block check.
+All changes have regression tests with fake processes/sockets/clock and temp data.
+The monitoring ACK test now exercises wrong-command rejection before correct ACK.
+
+Security JSONL/state publication in runtime mode performs synchronous small file
+I/O in existing callbacks; only security/monitoring CSV writes belong to the poll
+writer. No claim of fully nonblocking callbacks or cross-file durability is made.
+Installed VM versions, eventlet scheduling/load, real socket cleanup, OpenFlow
+codec/Barrier/expiry, achievable wire packet rate and all actual measurements are
+pending Ubuntu. F-07/T3-04 remains a partial rate contract: normal TCP pacing is
+application messages/s, not a guarantee of TCP packets/s. Freeze does not resolve
+that gap by relabeling the PDF requirement or adding an unapproved traffic tool.

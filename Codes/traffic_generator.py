@@ -42,6 +42,7 @@ def ensure_namespace(source: str) -> None:
 
     此守卫防止从 Windows/宿主根 namespace 误发流量；TCP 还绑定配置源 IP。
     namespace 与实际 IP/路由是否就绪最终由课程 VM 验证。
+    source为配置主机名，成功返回None；未知名称抛ValueError，读取namespace的OS错误传播。
     """
     config.host_ip(source)
     if sys.platform != "linux" or os.stat("/proc/self/ns/net").st_ino == os.stat("/proc/1/ns/net").st_ino:
@@ -55,6 +56,7 @@ class TrafficResult:
     attempts: ICMP 实际发送数、普通 TCP 连接尝试数或高速 TCP 连接尝试数。
     messages_sent 是收到完整成功响应的 TCP 应用消息数（ICMP 为实际发送数），
     不声称等于线上 TCP 包数；连接成功但响应失败仍记录为已连接加消息错误。
+    records中的connect_attempted区分本地socket/bind错误与真正进入connect的失败探测。
     """
 
     mode: str
@@ -73,7 +75,11 @@ class TrafficResult:
 def validate_parameters(mode: str, source: str, destination: str, rate: float,
                         duration: float, port: int, payload_size: int,
                         count: Optional[int] = None, source_port_start: Optional[int] = None) -> None:
-    """纯校验所有 CLI/API 参数；非法值抛 ValueError，且先于创建进程/socket。"""
+    """校验 mode/主机名/rate/duration/port/payload/count/source_port_start，返回None。
+
+    T3-04/05：rate为ICMP包/s、TCP消息/s或连接尝试/s；duration为秒，payload为字节。
+    count只限ICMP；可选source_port_start只限逐连接模式。非法值抛ValueError，无I/O。
+    """
     if mode not in ("icmp", "tcp", "high-rate-tcp"):
         raise ValueError("mode 必须为 icmp/tcp/high-rate-tcp")
     config.host_ip(source)
@@ -129,7 +135,11 @@ class TrafficJob:
         self.error = None
 
     def wait(self, timeout: Optional[float] = None) -> TrafficResult:
-        """有界 communicate 并解析真实 worker 结果；失败传播，finally 清理，不伪造结果。"""
+        """有界communicate解析真实worker JSON，返回TrafficResult，重复调用复用结果/错误。
+
+        timeout为可选等待秒数；超时/非零退出/解码或清理错误传播并缓存，finally关闭句柄。
+        无替代结果（T3-02..05/T5-01），进程只在start_traffic启动一次。
+        """
         if self.finished:
             if self.error is not None:
                 raise self.error
@@ -146,8 +156,9 @@ class TrafficJob:
         finally:
             try:
                 _stop_process(self.process)
-            except BaseException:
+            except BaseException as error:
                 if self.error is None:
+                    self.error = error  # 清理失败同样缓存，后续wait不得从失败变成成功。
                     raise
                 LOGGER.exception("流量清理失败，保留原始异常")
             finally:
@@ -175,6 +186,8 @@ def start_traffic(source_host: Any, mode: str, destination: str, rate: float,
     """只在源 Host.popen 启动异步任务，返回归调用方拥有的句柄；先验证所有参数。
 
     launched_monotonic_ns 紧邻 popen 派发；它不是子进程首次 SYN 的精确时间。
+    参数单位同validate_parameters；source_host为Mininet Host，返回TrafficJob。
+    ValueError先于启动，popen/API错误传播；调用方负责wait/stop回收本任务（T5-01）。
     """
     source = source_host.name
     validate_parameters(mode, source, destination, rate, duration, port, payload_size, count, source_port_start)
@@ -209,7 +222,11 @@ def _run_host(source_host: Any, mode: str, destination: str, rate: float,
 
 def run_icmp(source_host: Any, destination: str, packet_rate_pps: float = config.TRAFFIC_SETTINGS.packet_rate_pps,
              duration_s: float = config.TRAFFIC_SETTINGS.duration_s, count: Optional[int] = None) -> TrafficResult:
-    """在选定 Mininet Host 中执行 ICMP，返回实际 ping 汇总；异常/清理见 _run_host。"""
+    """在source_host向destination发ICMP，返回实际ping计数/原始输出TrafficResult。
+
+    packet_rate_pps为包/s，duration_s为秒，count可限制发送数；无成功回复也保留实际丢包。
+    参数ValueError、进程/输出/超时错误传播；拥有的worker经finally清理（T3-02/04）。
+    """
     return _run_host(source_host, "icmp", destination, packet_rate_pps, duration_s,
                      config.SERVER_SETTINGS.port, config.TRAFFIC_SETTINGS.payload_size, count)
 
@@ -217,7 +234,11 @@ def run_icmp(source_host: Any, destination: str, packet_rate_pps: float = config
 def run_tcp(source_host: Any, destination: str = "h7", packet_rate_pps: float = config.TRAFFIC_SETTINGS.packet_rate_pps,
             duration_s: float = config.TRAFFIC_SETTINGS.duration_s, port: int = config.SERVER_SETTINGS.port,
             payload_size: int = config.TRAFFIC_SETTINGS.payload_size) -> TrafficResult:
-    """在源 Host 中用一个持久 TCP 连接发送有节奏消息；返回实际结果，不自动重连。"""
+    """在source_host向destination/port用一个持久TCP发送消息，返回TrafficResult。
+
+    packet_rate_pps是请求应用消息/s，duration_s为秒，payload_size为字节；不保证wire pps。
+    参数/worker/超时错误传播，连接失败计入结果且不重连；拥有资源有序清理（T3-03/04）。
+    """
     return _run_host(source_host, "tcp", destination, packet_rate_pps, duration_s, port, payload_size)
 
 
@@ -227,7 +248,12 @@ def run_high_rate_tcp(source_host: Any, destination: str = "h7",
                       port: int = config.SERVER_SETTINGS.port,
                       payload_size: int = config.TRAFFIC_SETTINGS.payload_size,
                       source_port_start: Optional[int] = None) -> TrafficResult:
-    """h8 的有界逐连接实验；每次不同源端口，失败照常记录，不产生 IDS/缓解逻辑。"""
+    """从source_host(h8)到destination(h7)/port逐连接发送，返回实际TrafficResult。
+
+    connection_rate_per_s为尝试/s，duration_s为秒，payload_size为字节，source_port_start
+    可预留同run的不重用端口区间；失败照常记录。非法参数/worker/超时错误传播并清理。
+    不产生IDS/缓解逻辑（T3-05/T4-03），每次connect前设置connect_attempted。
+    """
     return _run_host(source_host, "high-rate-tcp", destination, connection_rate_per_s,
                      duration_s, port, payload_size, source_port_start=source_port_start)
 
@@ -261,7 +287,8 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
             if options.mode == "high-rate-tcp" and result.attempts >= math.ceil(options.rate * options.duration):
                 break  # 浮点时间边界也不能多消耗一个源端口，超过预先校验的预算。
             while not stop.is_set() and clock() < min(due, deadline):
-                sleep(min(0.1, due - clock(), max(0.0, deadline - clock())))
+                # 真实时钟会在条件与参数计算之间前进；跨过due时等待量钳到0而不是崩溃。
+                sleep(max(0.0, min(0.1, due - clock(), deadline - clock())))
             if stop.is_set() or clock() >= deadline:
                 break
             if client is None:
@@ -269,13 +296,16 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
                 source_port = ((config.TRAFFIC_SETTINGS.first_source_port if first_port is None else first_port) + result.attempts
                                if options.mode == "high-rate-tcp" else 0)
                 result.attempts += 1
-                record = dict(source_port=source_port, started_at=utc_now(), connected=False, error="")
+                record = dict(source_port=source_port, started_at=utc_now(),
+                              connect_attempted=False, connected=False, error="")
                 result.records.append(record)
                 try:
                     client = socket_factory(socket.AF_INET, socket.SOCK_STREAM)
                     client.settimeout(min(config.SERVER_SETTINGS.socket_timeout_s, max(0.001, deadline - clock())))
                     client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     client.bind((config.host_ip(options.source), source_port))
+                    # bind/建socket失败不能当作远端DROP；只有进入connect才是实际连接探测。
+                    record["connect_attempted"] = True
                     client.connect((config.host_ip(options.destination), options.port))
                     record["source_port"] = client.getsockname()[1]
                     record["connected"] = True
@@ -339,11 +369,19 @@ def _icmp_worker(options: Any) -> TrafficResult:
         if process.returncode not in (0, 1):
             result.errors.append(error or f"ping exit {process.returncode}")
     finally:
-        _stop_process(process)
-        for stream in (process.stdout, process.stderr):
-            if stream is not None:
-                stream.close()
-        result.ended_at = utc_now()
+        primary_error = sys.exc_info()[0] is not None
+        try:
+            _stop_process(process)
+        except BaseException:
+            if not primary_error:
+                raise
+            LOGGER.exception("ping清理失败，保留原始读取/解析异常")
+        finally:
+            # 即使停止失败也关闭拥有的双管道；无原始异常时清理错误仍须向上报告。
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            result.ended_at = utc_now()
     return result
 
 

@@ -1,8 +1,8 @@
-# Local validation log - Phases 0, 1, 2, 3, 4 and 5
+# Local validation log - Phases 0, 1, 2, 3, 4, 5 and 6
 
 Sections A-J and the original handoff inventory below are the preserved historical
 Phase 0 record. Phase 1 results are preserved in section K, Phase 2 in section L,
-Phase 3 in section M, Phase 4 in section N, and current Phase 5 results in section O.
+Phase 3 in section M, Phase 4 in section N, Phase 5 in section O, and current Phase 6 in section P.
 Older skeleton/status/stop instructions describe their
 historical boundary rather than the subsequently authorized phase.
 
@@ -735,3 +735,124 @@ parameters/returns; comments explain ownership/readiness/clock/metrics/cleanup.
 Keep experiment.py only; p.5/p.6 Experiment.py case conflict is preserved for
 final Linux packaging review. No report/video/ZIP is created. After the authorized
 Phase5 commit/push and synchronization verification, **STOP; do not start Phase6**.
+
+## P. Phase 6 final local audit
+
+Date: **2026-11-23**, Asia/Shanghai. Explicitly authorized final local audit/fixes,
+comment audit, documentation/code freeze, exact commit and non-force push. This
+entry preserves historical A-O and the Phase0 audit; old phase stop statements are
+historical boundaries. No Ubuntu/WSL setup, package installation, Docker image,
+real network/security/performance experiment, report/video or final ZIP is authorized.
+
+### Preflight and authoritative review
+
+Initial tree clean; branch main; origin https://github.com/userzsy/CSI201_CW2.git.
+HEAD=origin/main=remote main at763a0992c6ca78fb7f52f855a50a6e2a15e647f9. Phase1-5
+commits are all ancestors in the pushed chain. Baseline Python3.12.14 compileall
+passed; full266 tests passed in2.267s. No user changes were overwritten.
+
+Read AGENTS, README, all architecture/plan/contracts/audit/validation records,
+all11 production Python modules and all11 test modules. Review combined source
+inspection, AST of every file/class/function, actual test assertions/fixtures,
+symbol tables and focused regression execution. Read all11 original PDF pages
+again via pypdf. The first extraction hit a GBK UnicodeEncodeError; setting only
+the command process PYTHONIOENCODING=utf-8 allowed the full extraction. Existing
+Poppler rendered p.2 to an audit-only temporary PNG; visually confirmed Fig1.
+This is source review material, not generated coursework evidence; remove it at freeze.
+
+Source PDF remains431626 bytes, SHA256
+D0D4A11F04DB0F58383AC24FF52AF58B3DC6B4262EDCCFADC7A4DB8B75D6C941.
+Historical audit SHA256 remains
+CE21B4481A6766D5188FB40737A83B4C55CA9A85F0958021E45C1C444A733747.
+All Table1 addresses/roles, Fig1 links/endpoint and requirements pages1-11 checked.
+No module VM versions are inferred from Windows or current online documentation.
+
+### Demonstrated findings, fixes and regression sequence
+
+See [final audit](phase6-final-code-audit.md#6-architecture-and-defect-audit).
+Initial five new regressions produced3 failures/2 errors (271 methods): negative
+sleep after clock crossing; READY reader start leaked process; secondary stop
+error replaced JSON/READY failure; stop failure skipped stdout close; repeated
+TrafficJob.wait converted cleanup failure into success. Two further focused tests
+proved bind failure lacked a connect-attempt distinction and could pass as h8 block.
+Minimal fixes passed273 tests in2.265s. A later focused regression reproduced
+accept-thread startup failure being overwritten by listener cleanup failure; fixed
+with logged secondary cleanup and original exception preservation.
+
+Strengthened the old monitor-stop test: its previous fixture was already STOPPED,
+so the shortcut bypassed the ACK assertion. It now supplies RUNNING, wrong-command
+ACK, then correct ACK and asserts the request/status calls. An additional wrong-ACK
+timeout case was added. Total10 new methods,276 overall; no old test removed/skipped.
+All fake events, socket data and CSV/SVG fixtures remain in temporary test directories.
+
+The final same-pattern review also reproduced ping worker output pipes remaining
+open after _stop_process failed. Its new regression checks both existing-read-error
+and otherwise-successful cases. Fixed with nested finally closure and original
+exception precedence, then reran the entire suite. The earlier275-pass/2.179s run
+is superseded by the final276-pass/2.243s result below, not treated as final evidence.
+
+Code changes are bounded to those demonstrated paths. Other production edits add
+Chinese module/API explanations, important parameter/return/exception/side-effect
+contracts, actual callback JSONL I/O and RTM associations. All11 test module docs
+now identify their requirement scope and local/native evidence limits. No separate
+explanation document substitutes for source comments, and no new dependency,
+framework fallback, topology, counting path, scheduler or speculative feature is added.
+
+### RTM and documentation audit
+
+All94 IDs and original requirement/page columns preserved. Each row now identifies
+a real named local test (AST-checked) or explicitly non-executable/manual pending
+evidence. 54 IMPLEMENTED mappings comprise53 task-code mappings plus S-27 rubric
+metadata;40 remain PLANNED. These are not54 passed coursework requirements.
+T3-04 remains explicitly PARTIAL: requested TCP messages/s cannot guarantee wire
+packet pps (historical F-07). S-02/19/20 have local inventory/compatibility support,
+with native/case/package conditions pending. All actual network evidence and report/
+video/student explanation/provenance conditions remain pending; no native VERIFIED.
+
+Canonical experiment.py only; p.5/p.6 Experiment.py conflict remains unresolved.
+Report/ and Video/ remain placeholders, results/ only.gitkeep. Do not generate a
+submission archive before real evidence/report/video and teaching-team filename
+clarification. Development docs/tests/.git must not become extra ZIP top-level folders.
+Academic integrity review supports only the observed local footprint, not student
+understanding, actual contributions or eventual submission provenance. Final AI
+tool acknowledgment/reference is still a report/team obligation.
+
+### Final checks and local freeze
+
+Final fresh commands after the last implementation/comment changes:
+
+| Check | Result / scope |
+|---|---|
+| python --version | Existing bundled Python3.12.14 |
+| python -m compileall -q Codes tests | PASS, exit0 |
+| python -m unittest discover -s tests -v | 276 passed, 0 failures/errors/skips, 2.243s |
+| Direct/package experiment --help | Both exit0, no launch |
+| Package/direct pure imports + validate_network_config | PASS with Ryu/Mininet imports, socket and Popen blocked |
+| All22 Python files AST/comments/types | Python3.8 syntax PASS only, 592 class/function definitions have Chinese docstrings and named function parameters/returns typed |
+| Symbol tables / import graph | 0 unresolved global names, 0 local import cycles; not a type/codec/runtime proof |
+| RTM | 94 original IDs/requirements/source pages preserved; all8 columns;74 named tests actually exist |
+| API/CSV/docs | Actual public interfaces reviewed; RUN_COLUMNS/SUMMARY_COLUMNS match docs;30 local Markdown paths/anchors case-checked |
+| Protected scope | Source PDF, Phase0 audit, policy.py, .gitignore byte-identical; historical log A-O unchanged |
+| Behavior AST | Only3 production modules and3 regression-test files differ after stripping docstrings; other Python changes explanatory only |
+| Common credentials/private-key patterns | No matches in tracked text/new audit; no sensitive values printed; not a forensic guarantee |
+| git diff --check | PASS, existing LF->CRLF notices only |
+
+Suite module counts are25 config,28 topology,13 policy,27 controller,18 traffic,
+16 server,32 monitoring,24 tracker,31 IDS,14 metrics and48 orchestration=276.
+Tests and graph generation use temporary fixtures only. A/B/C local validation
+stays distinct from D/E/F/G pending Ubuntu/OpenFlow/IDS/five-run work in the audit.
+Before staging, removed the two owned audit helper scripts, source PDF render and
+22 generated.pyc files/empty cache directories. The recursive PowerShell cleanup
+invocation was blocked by automatic policy; no deletion occurred through it.
+Used apply_patch for the text helpers and individually validated in-repository
+paths for each.pyc/source render, then removed empty directories without recursive
+deletion. Required result/report/video folders remain .gitkeep placeholders.
+
+LOCAL CODE IMPLEMENTATION: **COMPLETED, SUBJECT TO AUDIT RESULTS.**
+UBUNTU NETWORK VALIDATION: **PENDING.**
+REAL PERFORMANCE EVALUATION: **PENDING.**
+FINAL REPORT AND VIDEO: **PENDING.**
+
+Commit exactly test: complete final local code audit; push origin/main without
+force and verify clean tree/local-tracking-remote equality. Actual SHA/push outcome
+belongs to the post-execution handoff. **STOP after Phase6; wait for next instruction.**

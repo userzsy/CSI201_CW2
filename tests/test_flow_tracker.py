@@ -1,4 +1,7 @@
-"""Task 4 纯跟踪器单测：独立五元组/时间/计数 oracle，不运行 Ryu 或真实网络。"""
+"""Task 4 纯跟踪器单测：独立五元组/时间/计数 oracle，不运行 Ryu 或真实网络。
+
+RTM：T4-01..07/11/12；纯generation/窗口oracle，不模拟真实TCP/OpenFlow。
+"""
 
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path

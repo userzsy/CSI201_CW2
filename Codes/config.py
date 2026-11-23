@@ -286,7 +286,10 @@ MONITORING_SETTINGS = MonitoringSettings()
 
 
 def host_ip(name: str) -> str:
-    """由集中配置返回主机裸 IPv4；未知名称抛 ValueError，无网络或文件副作用。"""
+    """按主机 name 返回集中配置的裸 IPv4 str（T1-03）；未知名称抛 ValueError。
+
+    不修改配置，不查询实际主机地址，无网络或文件副作用。
+    """
     for host in NETWORK_CONFIG.hosts:
         if host.name == name:
             return str(IPv4Interface(host.ip).ip)

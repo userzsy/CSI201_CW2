@@ -1,4 +1,7 @@
-"""Task 3 监控测试：统计夹具、CSV/SVG 全在临时目录，无 Ryu/OVS/真实流量。"""
+"""Task 3 监控测试：统计夹具、CSV/SVG 全在临时目录，无 Ryu/OVS/真实流量。
+
+RTM：T3-06..12及T5-05/11；临时CSV/SVG只验证算法/格式，不能提交为实验数据。
+"""
 
 import csv
 from dataclasses import replace

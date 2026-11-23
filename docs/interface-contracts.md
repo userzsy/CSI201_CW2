@@ -15,7 +15,7 @@ decisions**, except explicitly identified coursework fields/semantics. Authorita
 - CSV uses UTF-8, one header, comma delimiter, decimal point, and empty optional cells. Required booleans use true/false; counts are nonnegative integers; missing data is empty with an explicit sample/run status, never fabricated zero.
 - Configuration and normalized records are plain immutable-in-use values. The controller owns mutable datapaths, MAC tables, tracker and monitoring collection. The experiment process owns Mininet, child-process handles and per-run directories. No Python object is shared implicitly across processes.
 - Phase 3 manual mode appends run-identified CSVs directly under Codes/results by default. Phase 5 selects Codes/results/runtime/<evaluation_id>/<run_name>, including all existing controller CSVs. CLI/runtime environment paths stay under Codes/results; test APIs accept explicit temporary directories. No synthetic results are retained in coursework outputs.
-- Public imports should work from repository root as Codes modules; proposed launcher passes repository root in the child process import path without system-wide Python changes. Confirm actual `ryu-manager` and host-child launch behavior in the VM before accepting this design.
+- Pure public imports work from repository root as Codes modules; the Ryu launcher uses an absolute controller filename with cwd=Codes, and host workers use absolute script paths. No system-wide Python path changes. Confirm native launcher/import behavior in the supplied VM.
 
 ## config.py
 
@@ -238,7 +238,7 @@ below so the runner can stop abnormal traffic while waiting for controller event
 | run_high_rate_tcp(source_host, destination="h7", connection_rate_per_s=50, duration_s=10, port=5001, payload_size=128, source_port_start=None) -> TrafficResult | h8 only; one new source port/connection per attempt, one message then close; failures recorded and pacing continues |
 | validate_parameters(mode, source, destination, rate, duration, port, payload_size, count=None, source_port_start=None) -> None | Pure; ValueError before launch for invalid/nonfinite/nonpositive values, names/scope, ports/payload or source-port budget |
 | start_traffic(source_host, mode, destination, rate, duration, port=5001, payload_size=128, count=None, source_port_start=None) -> TrafficJob | Existing Host.popen worker/argv, no duplicated socket logic; returns owned process handle, dispatch ns and reserved source-port end |
-| TrafficJob.wait(timeout=None) / stop() -> TrafficResult | wait parses actual worker JSON; stop terminates, drains pipes with communicate, escalates if needed, caches result/error and closes handles; no invented successful result |
+| TrafficJob.wait(timeout=None) -> TrafficResult; stop() -> Optional[TrafficResult] | wait parses actual worker JSON and caches measurement/cleanup errors; stop terminates and drains pipes, or returns cached result/None for an already finished task; no invented successful result |
 | start_server(h7_host, port=5001) -> Popen | Host.popen in h7; bounded wait for actual post-listen READY line; launch/readiness errors clean up owned child and propagate |
 | stop_server(server_handle) -> None | terminate/wait, then kill/wait only if necessary; close stdout; no process-name/global kills |
 | TCPService(bind_ip, port, server_factory=...) | Constructor does not bind; start() returns self after listen/thread start, stop() closes accept/client resources and joins threads; socket errors visible/logged |
@@ -251,7 +251,10 @@ creation/bind/connect attempts, successful_connections means connect returned,
 failed_connections means setup failed; a later payload/response failure is recorded
 as a message error without changing an already successful connection. messages_sent
 counts acknowledged complete application messages. Each TCP attempt record retains
-source_port, started_at, ended_at, connected and error. No requested count is
+source_port, started_at, ended_at, connect_attempted, connected and error.
+connect_attempted becomes true immediately before client.connect, after successful
+socket setup/bind; an attempts count alone includes earlier local failures and
+cannot prove h8 was blocked by the network. No requested count is
 reported as achieved. Process nonzero exit, invalid JSON, interruption or timeout
 propagates after owned-process cleanup rather than fabricating a summary.
 
@@ -406,10 +409,12 @@ applicable timeout recovery. No idle-expired DROP is reinstalled for the remaind
 of15 seconds. Stop abnormal generation before recovery demonstration; continued
 new high-rate traffic after recovery can legitimately alert again.
 
-Handlers enqueue immutable security row snapshots only. The existing poll writer
+Phase 4 handlers enqueue immutable security CSV snapshots. The existing poll writer
 flushes them to security_events.csv, and stop flushes pending rows after stopping
 the coroutine. No real alert means no file. No separate security scheduler, second
-stats counter, monitoring schema change or Task 5 implementation is introduced.
+stats counter or monitoring CSV schema change was introduced by Phase 4. Phase 5
+adds synchronous runtime JSONL/status writes in callbacks; they are not CSV writes
+and their event-loop/file-I/O cost remains a native validation item.
 
 ## experiment.py - implemented Phase 5
 
@@ -505,7 +510,10 @@ max(1s,2*poll_interval + configured reply timeout +0.5s); startup is bounded.
 
 Cleanup attempts every owned step in order: traffic (save available actual JSON),
 server, monitoring STOP/ACK, Mininet, Ryu, log. Already confirmed stopped polling
-needs no new ACK. Original exceptions survive partial startup cleanup errors.
+needs no new ACK; ERROR is reported as cleanup failure, not a successful stop.
+Original exceptions survive partial startup cleanup errors. A READY-reader
+constructor/start failure also cleans up the already owned server process; stdout
+is closed even if process termination fails. Only started reader threads are joined.
 SIGINT is followed by terminate/kill only after bounded waits. Native Linux socket,
 Ryu event-loop/shutdown and clock-domain behavior still require Ubuntu validation.
 

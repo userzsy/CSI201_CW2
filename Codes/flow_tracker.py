@@ -81,7 +81,10 @@ class RateWindow:
 
 
 def ingress_location(host_name: str) -> Tuple[int, int]:
-    """从集中 host/switch/link 配置推导接入 DPID/端口；无接入时抛 ValueError。"""
+    """按 host_name 从集中配置返回 (接入DPID int, 交换机端口 int)，无I/O。
+
+    T4-01的单点计数位置由拓扑推导；未知主机/无接入链路抛 ValueError。
+    """
     host = next((h for h in config.NETWORK_CONFIG.hosts if h.name == host_name), None)
     if host is None:
         raise ValueError("未知 IDS 源主机")
@@ -125,7 +128,10 @@ class FlowTracker:
         self.suppressed_through = -1.0
 
     def is_target(self, key: TCPFlowKey, dpid: int) -> bool:
-        """只接受配置源/目的/TCP 和源接入交换机，无状态变化。"""
+        """比较方向 key 与观察 dpid，返回是否为配置目标且处于源入口的 bool。
+
+        T4-01/02：下游/反向观察不计数；输入须为TCPFlowKey，不修改状态或产生I/O。
+        """
         return (key.src_ip == self.source_ip and key.dst_ip == self.destination_ip
                 and key.protocol == self.settings.target_protocol and dpid == self.ingress_dpid)
 
@@ -138,6 +144,8 @@ class FlowTracker:
         """初始 SYN 建候选，重复/非初始包返回已有代；非目标/过旧观察返回 None。
 
         时间/flags 非法抛 ValueError；不为下游、SYN-ACK、FIN/RST 新建候选或计数。
+        key为方向五元组，ingress_dpid为观察点，tcp_flags为9-bit值，observed_mono_s为秒。
+        返回FlowRecord或None；只更新内存候选，T4-04计数必须等待confirm_flow。
         """
         _time(observed_mono_s)
         if type(tcp_flags) is not int or not 0 <= tcp_flags <= 0x1FF:
@@ -162,6 +170,8 @@ class FlowTracker:
         cookie/generation 对应由控制器核对；错代/下游/无候选/重复确认不计数。
         确认不可早于 SYN，且必须早于窗口结束加宽限，边界本身为 LATE。
         已退休候选仅在 stats_request_mono_s 不晚于移除时可由迟到快照确认，不影响新代。
+        key/入口/generation标识候选；两个时间参数为monotonic秒，非法时间抛ValueError。
+        返回bool表示本次是否计新流；只更新内存，不做I/O（T4-01/04/05）。
         """
         _time(confirmed_mono_s)
         if stats_request_mono_s is not None:
@@ -192,7 +202,11 @@ class FlowTracker:
 
     def remove_flow(self, key: TCPFlowKey, ingress_dpid: int, generation: int,
                     removed_mono_s: float) -> Optional[FlowRecord]:
-        """FlowRemoved 退休匹配代，返回记录；错代/下游/早于已知事件的回调返回 None。"""
+        """用 key/ingress_dpid/generation 关联实际移除，removed_mono_s为收到事件的秒数。
+
+        返回退休FlowRecord或None；错代/下游/过旧回调忽略，非法时间抛ValueError。
+        T4-02/04：只更新内存代与短期墓碑，不撤销已确认窗口计数，无I/O。
+        """
         _time(removed_mono_s)
         record = self.records.get(key)
         if (not self.is_target(key, ingress_dpid) or record is None or record.generation != generation
@@ -207,7 +221,10 @@ class FlowTracker:
         return record
 
     def calculate_rate(self, index: int) -> RateWindow:
-        """纯读开放窗口 count/W；非法或已封闭 index 抛 ValueError。"""
+        """读取开放窗口 index，返回 count/W 的RateWindow及严格超阈值标志（T4-05/06）。
+
+        非法或已封闭index抛ValueError；分母为固定窗口秒数，不含确认宽限，无状态变化/I/O。
+        """
         if type(index) is not int or index < 0 or index <= self.finalized_index:
             raise ValueError("窗口 index 必须尚未封闭")
         count = self.window_counts.get(index, 0)
@@ -221,6 +238,8 @@ class FlowTracker:
         """顺序封闭已过宽限的固定窗口，包括空窗口；较早 evaluate 不重复发布。
 
         不重置活动 tuple 去重；短期退休 tombstone 在窗口关闭后可安全清理。
+        now为monotonic秒，非法时间抛ValueError；返回按index排序的RateWindow列表。
+        只发布/退休内存窗口，不直接告警或写文件（T4-04/05）。
         """
         _time(now)
         results = []
@@ -236,13 +255,19 @@ class FlowTracker:
         return results
 
     def suppress_existing(self, now: float) -> None:
-        """缓解/断连时清算尚未发布的旧计数，避免恢复后重报缓解前的流；无 I/O。"""
+        """按monotonic秒 now 清算未发布旧计数，返回None；非法时间抛ValueError。
+
+        T4-09/11：只更新内存抑制边界，避免恢复后重报缓解前的流，无I/O。
+        """
         _time(now)
         self.suppressed_through = max(self.suppressed_through, now)
         self.window_counts.clear()
 
     def disconnect(self, ingress_dpid: int, now: float) -> None:
-        """仅源入口断连退休活动代并清算旧计数；其他交换机不影响 IDS。"""
+        """按 ingress_dpid 和monotonic秒 now 退休入口活动代，返回None。
+
+        非入口交换机不影响IDS；非法时间抛ValueError，只更新内存，不伪造实际流表移除。
+        """
         _time(now)
         if ingress_dpid != self.ingress_dpid:
             return

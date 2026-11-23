@@ -1,4 +1,7 @@
-"""Task 5 编排/协调集成测试：fake进程、网络、时钟和临时文件，无真实 Linux 网络操作。"""
+"""Task 5 编排/协调集成测试：fake进程、网络、时钟和临时文件，无真实 Linux 网络操作。
+
+RTM：T5-01..09/12/13；mock流程与临时事件不证明原生Ryu/Mininet集成。
+"""
 
 from dataclasses import asdict, replace
 import io
@@ -344,8 +347,24 @@ class OrchestrationTests(unittest.TestCase):
         """监控stop必须关联命令ID，不能直接关闭net后假装已停采样。"""
         self.system.controller = Mock(pid=123)
         self.system.controller.poll.return_value = None
-        with patch.object(self.system.context,'request_stop_monitoring',return_value='cmd-fixture'), \
-             patch.object(experiment,'_status',return_value=self.ready_status(control_ack='cmd-fixture',monitoring_active=False,monitoring_status='STOPPED')):
+        statuses = [self.ready_status(),
+                    self.ready_status(control_ack='wrong-command',monitoring_active=False,monitoring_status='STOPPED'),
+                    self.ready_status(control_ack='cmd-fixture',monitoring_active=False,monitoring_status='STOPPED')]
+        with patch.object(self.system.context,'request_stop_monitoring',return_value='cmd-fixture') as request, \
+             patch.object(experiment,'_status',side_effect=statuses) as status:
+            experiment._stop_monitoring(self.system)
+        request.assert_called_once_with()
+        self.assertEqual(status.call_count,3)
+        self.assertGreater(self.clock(),1_000_000_000)
+
+    def test_monitor_stop_rejects_wrong_command_ack_until_timeout(self) -> None:
+        """T5-01：本run停止状态若ACK属于旧命令，也不能声称新停止命令已确认。"""
+        self.system.controller = Mock(pid=123)
+        self.system.controller.poll.return_value = None
+        wrong = self.ready_status(control_ack='old-command',monitoring_active=False,monitoring_status='STOPPED')
+        with patch.object(self.system.context,'request_stop_monitoring',return_value='current-command'), \
+                patch.object(experiment,'_status',side_effect=[self.ready_status()]+[wrong]*10), \
+                self.assertRaises(TimeoutError):
             experiment._stop_monitoring(self.system)
 
     def test_monitor_error_is_not_a_successful_stop(self) -> None:
@@ -432,12 +451,14 @@ class OrchestrationTests(unittest.TestCase):
         code = """
 import builtins,subprocess
 original=builtins.__import__
-def guard(name,*args,**kwargs):
+def guard(name: str, *args: object, **kwargs: object) -> object:
+    '''子进程导入守卫：只允许纯模块/标准库；网络框架导入抛AssertionError。'''
     if name.split('.')[0] in ('ryu','mininet'):
         raise AssertionError(name)
     return original(name,*args,**kwargs)
 builtins.__import__=guard
-def forbidden(*args,**kwargs):
+def forbidden(*args: object, **kwargs: object) -> None:
+    '''任何import期间的进程启动都失败；不创建子进程或伪造成功结果。'''
     raise AssertionError('import spawned a process')
 subprocess.Popen=forbidden
 import Codes.experiment, Codes.runtime
@@ -469,9 +490,11 @@ class WorkflowTests(unittest.TestCase):
         """只为控制流建立标明fixture的汇总，不代表真实网络测量。"""
         return traffic.TrafficResult('tcp','fixture',ended_at='fixture',attempts=2,
                                      successful_connections=1 if success else 0,failed_connections=0 if success else 2,
-                                     messages_sent=2 if success else 0,records=[dict(stdout=output)])
+                                     messages_sent=2 if success else 0,
+                                     records=[dict(stdout=output,connect_attempted=True,connected=success)])
 
-    def functional_patches(self, blocked_connects: bool = False, low_alert: bool = False) -> list:
+    def functional_patches(self, blocked_connects: bool = False, low_alert: bool = False,
+                           blocked_bind_failure: bool = False) -> list:
         """按阶段切换模拟事件，保留完整verify_functionality函数实际分支。"""
         trace,events = [],[]
         patch.object(experiment,'_verify_nodes',side_effect=lambda system:trace.append('nodes')).start()
@@ -485,7 +508,11 @@ class WorkflowTests(unittest.TestCase):
             trace.append(name)
             if name == 'low' and low_alert:
                 events.append(sample_event('ALERT',self.clock(),{}))
-            return self.traffic_result(name != 'blocked_probe' or blocked_connects)
+            result = self.traffic_result(name != 'blocked_probe' or blocked_connects)
+            if name == 'blocked_probe' and blocked_bind_failure:
+                result.records[0]['connect_attempted'] = False
+                result.records[0]['error'] = 'fixture bind failed before connect'
+            return result
         patch.object(experiment,'_traffic',side_effect=traffic_step).start()
         patch.object(experiment,'_events',side_effect=lambda system:list(events)).start()
         alert = sample_event('ALERT',5_000_000_000,{'cookie':'fixture-cookie'})
@@ -526,6 +553,12 @@ class WorkflowTests(unittest.TestCase):
     def test_functional_block_or_low_rate_failure_is_not_passed(self) -> None:
         """实际看到h8仍连接成功即失败，低速告警也不能忽略继续声称功能完成。"""
         self.functional_patches(blocked_connects=True)
+        with self.assertRaisesRegex(RuntimeError,'阻断'):
+            experiment.verify_functionality(self.system)
+
+    def test_local_bind_error_cannot_pass_as_observed_h8_blocking(self) -> None:
+        """T5-07：即使attempts>0且connected=0，本地bind错误也不是DROP生效证据。"""
+        self.functional_patches(blocked_bind_failure=True)
         with self.assertRaisesRegex(RuntimeError,'阻断'):
             experiment.verify_functionality(self.system)
 
@@ -612,6 +645,20 @@ class WorkflowTests(unittest.TestCase):
 
 class AsyncTrafficTests(unittest.TestCase):
     """必要异步适配器测试，仍只用假Host/socket，不在Windows生成真实流量。"""
+
+    def test_wait_keeps_cleanup_failure_on_repeated_calls(self) -> None:
+        """T5-01：worker有JSON但清理失败时，重复wait必须仍报原错误，不能变成成功结果。"""
+        process = Mock(returncode=0,stdout=io.StringIO(),stderr=io.StringIO())
+        result = traffic.TrafficResult('tcp','fixture')
+        process.communicate.return_value = (json.dumps(asdict(result)),'')
+        job = traffic.TrafficJob(process,1,1)
+        failure = OSError('fixture process cleanup failed')
+        with patch.object(traffic,'_stop_process',side_effect=failure):
+            for _ in range(2):
+                with self.assertRaises(OSError) as caught:
+                    job.wait()
+                self.assertIs(caught.exception,failure)
+        self.assertTrue(process.stdout.closed)
 
     def test_async_job_custom_ports_and_cached_result(self) -> None:
         """start只返回拥有句柄，wait解析同一worker，重复stop不重复发信号。"""

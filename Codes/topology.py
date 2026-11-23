@@ -1,7 +1,7 @@
 """Task 1 的 Mininet 构建与生命周期适配层，不实现任何控制器转发行为。
 
 读取 config.py 的唯一配置，使用 Dependency Injection（依赖注入）支持 Windows
-单元测试；真实 Mininet 和 CLI 仅在运行入口需要时延迟导入。未来 experiment.py
+单元测试；真实 Mininet 和 CLI 仅在运行入口需要时延迟导入。experiment.py
 依次调用 build_network/start_network/stop_network，独立管理 Ryu 进程和连通性验证。
 """
 

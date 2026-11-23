@@ -87,7 +87,10 @@ def _counter(value: int) -> Optional[int]:
 
 
 def host_ports() -> dict:
-    """由 Phase 1 链路推导必需 host-facing 端口，不复制交换机/端口配置。"""
+    """无参数，从Phase1链路返回 {DPID int: host-facing端口set}，无状态变化/I/O。
+
+    T3-07/12：仅这些接入端口参与流量图，排除重复观察的交换机间链路。
+    """
     switches = {s.name: int(s.dpid, 16) for s in config.NETWORK_CONFIG.switches}
     hosts = {h.name for h in config.NETWORK_CONFIG.hosts}
     result = {dpid: set() for dpid in switches.values()}
@@ -133,7 +136,11 @@ class Monitor:
         self.disconnected = set()
 
     def begin_interval(self, connected_dpids: Any, now: Optional[float] = None) -> None:
-        """建立全 roster 的新周期；已有活动周期抛 RuntimeError，无发送/写盘副作用。"""
+        """用 connected_dpids 在线集合与可选monotonic秒 now 建立全roster周期，返回None。
+
+        已有活动周期抛RuntimeError；更新deadline/replies内存状态，不发请求或写盘。
+        T3-06/08要求离线交换机仍保留在required roster。
+        """
         if self.active:
             raise RuntimeError("上一监控周期尚未 finalize")
         self.active = True
@@ -145,7 +152,10 @@ class Monitor:
         self.replies = {}
 
     def register_request(self, dpid: int, kind: str, xid: int) -> None:
-        """controller 在 send 前登记已由 datapath.set_xid 分配的 request；重复/非法抛错。"""
+        """在发送前登记 dpid/kind(flow或port)/xid，返回None，只更新内存关联表。
+
+        非活动/非在线/非法kind或重复请求抛ValueError，避免T3-06/07分片混入其他请求。
+        """
         if not self.active or dpid not in self.connected or kind not in ("flow", "port"):
             raise ValueError("request 不属于当前在线周期")
         key = (dpid, kind)
@@ -158,6 +168,7 @@ class Monitor:
         """组装同 request 的 multipart；返回是否接纳，迟到/重复/错 XID 返回 False。
 
         仅最后一片置 complete；此处不写 CSV、不发送请求、不产生检测决策。
+        dpid/kind/xid关联请求，records为本片条目，more表示还有后续片，now为可选秒时钟。
         """
         sample_time = time.monotonic() if now is None else now
         reply = self.replies.get((dpid, kind))
@@ -170,7 +181,10 @@ class Monitor:
         return True
 
     def disconnect(self, dpid: int) -> None:
-        """断连/重连使旧端口基线失效，并使本轮该交换机不可完整；不操作真实交换机。"""
+        """使 dpid 的旧端口基线失效并标记当前周期断连，返回None，只修改内存。
+
+        T3-08/12：重连后不得跨缺口计算delta，也不能把缺少一个交换机当完整网络。
+        """
         self.previous = {key: value for key, value in self.previous.items() if key[0] != dpid}
         if self.active:
             self.disconnected.add(dpid)
@@ -243,6 +257,8 @@ class Monitor:
 
         返回按 CSV 文件名组织的 rows；无活动周期抛 RuntimeError。格式错误的完整
         回复标 INVALID 并清掉端口基线；未完整分片永不导出为完整 snapshot。
+        now为可选monotonic秒，timestamp为可选UTC显示时间；截止前抛ValueError。
+        修改周期/端口基线内存，文件输出仍由record_csv负责（T3-08/09）。
         """
         if not self.active:
             raise RuntimeError("无活动监控周期")
@@ -304,6 +320,8 @@ def record_csv(directory: Path, snapshots: dict) -> None:
 
     directory 可由测试指定临时目录；生产默认 Codes/results。无跨进程锁，必须保持
     controller 单 writer；磁盘故障不能保证跨三个文件事务，应停止并报告失败。
+    snapshots为finalize返回的文件名到行列表dict；成功返回None，schema错误抛ValueError，
+    文件错误传播，创建目录并追加实际记录（T3-09）。
     """
     directory = Path(directory)
     for name, columns in CSV_SCHEMAS.items():
@@ -373,6 +391,8 @@ def generate_graphs(directory: Path, run_id: Optional[str] = None) -> tuple:
 
     网络 active point 要求完整 s1-s3 三行；volume 按 switch 保留 host-ingress Mbps，
     缺失/首次/reset 为断点，不补零，不把重复链路观察当成独立网络 payload。
+    directory为CSV目录，run_id可选；返回两个输出Path组成的tuple。
+    输入缺失/I/O错误传播，schema/run/重复/非法数据抛ValueError；只写两张SVG（T3-10..12）。
     """
     directory = Path(directory)
     with (directory / "monitoring_intervals.csv").open(encoding="utf-8", newline="") as stream:
@@ -423,7 +443,11 @@ def generate_graphs(directory: Path, run_id: Optional[str] = None) -> tuple:
 
 
 def main(argv: Optional[list] = None) -> None:
-    """离线图表 CLI：只读已有 CSV；输出限制在 Codes/results 内，不生成样例数据。"""
+    """解析可选argv（None读取命令行）并从已有CSV写两张图，返回None。
+
+    输出限Codes/results；参数/越界由argparse以SystemExit报告，CSV/I/O错误传播。
+    不启动网络、不生成样例数据，遵守T3-10..12和S-26真实证据边界。
+    """
     parser = argparse.ArgumentParser(description="Generate Task 3 SVGs from collected monitoring CSV")
     parser.add_argument("--results", type=Path, default=Path(__file__).resolve().parent/config.MONITORING_SETTINGS.results_directory)
     parser.add_argument("--run-id")

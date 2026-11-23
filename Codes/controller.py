@@ -1,7 +1,8 @@
 """Task 2-4 的 Ryu OpenFlow 1.3 转发、统计适配与入口 IDS 控制器。
 
 依赖课程环境的真实 Ryu，使用 config.py 的常量和 policy.py 的纯策略；Windows
-测试只在上下文注入 Ryu API 替身，无生产回退，不实现 Task 5/真实实验。
+测试只在上下文注入 Ryu API 替身，无生产回退。Task 5 仅增加 run/status/event
+协调接口，编排仍归 experiment.py；不在 Windows 运行真实实验。
 依据 PDF pp.3-5；FlowRemoved 决定恢复，Barrier 记录有序处理确认而非端到端探测。
 """
 
@@ -173,7 +174,10 @@ class NetGuardianController(app_manager.RyuApp):
         return cookie
 
     def _queue_security(self, record: MitigationRecord, record_type: str, now: float) -> None:
-        """排队不可变字段快照，不在 Ryu handler 中写盘；ALERT 与后续生命周期行明确区分。"""
+        """排队CSV字段快照；runtime模式同步写JSONL，保留ALERT/Barrier现场整数ns。
+
+        CSV仍由唯一poll writer刷新；小量JSONL I/O可能阻塞event loop，须在Ubuntu校准。
+        """
         self._security_rows.append(dict(
             run_id=self.monitoring.run_id, event_id=record.event_id, record_type=record_type,
             timestamp=_timestamp(), monotonic_s=now, source_host=record.source_host, source_ip=record.source_ip,
@@ -337,7 +341,10 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPBarrierReply, MAIN_DISPATCHER)
     def barrier_reply_handler(self, event: Any) -> None:
-        """同连接/同 Barrier XID 记录有序安装确认；重复/旧回复不更新原始时间。"""
+        """读取 event.msg 的datapath/xid，记录同连接同Barrier安装确认，返回None。
+
+        T4-09/T5-13：重复/旧回复不改时间；更新缓解内存/事件，runtime I/O错误向框架传播。
+        """
         msg = event.msg
         record = self.mitigations.get(msg.datapath.id)
         if (self.datapaths.get(msg.datapath.id) is not msg.datapath or record is None
@@ -350,7 +357,11 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPErrorMsg, [CONFIG_DISPATCHER, MAIN_DISPATCHER])
     def error_msg_handler(self, event: Any) -> None:
-        """关联 Flow_Mod/Barrier 错误；前者拒绝为 FAILED，后者保留 UNCONFIRMED 等待移除证明。"""
+        """按 event.msg 的连接/xid/type/code 关联错误，返回None并记录缓解状态。
+
+        Flow_Mod拒绝为FAILED，Barrier错误为UNCONFIRMED；旧事件忽略。
+        T4-09：不把发送错误当安装成功，runtime记录I/O错误向框架传播。
+        """
         msg = event.msg
         record = self.mitigations.get(msg.datapath.id)
         if (self.datapaths.get(msg.datapath.id) is not msg.datapath or record is None
@@ -365,7 +376,11 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPFlowRemoved, MAIN_DISPATCHER)
     def flow_removed_handler(self, event: Any) -> None:
-        """真实 FlowRemoved 退休当前转发代或恢复缓解；cookie/连接/匹配三重关联防旧回调。"""
+        """按 event.msg 的cookie/连接/匹配退休转发代或结束缓解，返回None。
+
+        T4-04/11：旧回调忽略；更新内存/真实移除原因与时长，不伪造精确交换机时钟。
+        runtime I/O或异常消息字段错误向框架传播，恢复需实际后续流量证明。
+        """
         msg = event.msg
         if self.datapaths.get(msg.datapath.id) is not msg.datapath:
             return
@@ -393,7 +408,10 @@ class NetGuardianController(app_manager.RyuApp):
             self._finish_mitigation(mitigation, "REMOVED", now)
 
     def start(self) -> Any:
-        """Ryu 生命周期启动唯一 hub 轮询协程；返回框架结果，无每交换机独立线程。"""
+        """无参数，启动唯一hub轮询协程并返回框架结果；已运行时返回None。
+
+        T3-06/07/T5-01：更新运行状态/事件，不建每交换机线程；框架或runtime I/O错误传播。
+        """
         if self._monitor_running:
             return None
         result = super().start()
@@ -408,7 +426,10 @@ class NetGuardianController(app_manager.RyuApp):
         return result
 
     def stop(self) -> None:
-        """停止并等待唯一轮询协程，再交回 Ryu；未完成分片不作为完整采样导出。"""
+        """无参数，停止/等待轮询并交回Ryu，最后刷新事件，成功返回None。
+
+        仅清理本app协程，框架/文件错误传播；未完成分片不冒充完整采样（T3-08/T5-01）。
+        """
         self._monitor_running = False
         if self._monitor_thread is not None:
             hub.kill(self._monitor_thread)
@@ -445,7 +466,7 @@ class NetGuardianController(app_manager.RyuApp):
                     self.logger.exception("stats_request_failed dpid=%016x kind=%s", dpid, kind)
 
     def _monitor_loop(self) -> None:
-        """一个 hub 协程协调 polling/deadline；事件 handler 不等待、写盘或生成图表。
+        """一个 hub 协程协调 polling/deadline；事件handler不写CSV或生成图表。
 
         CSV 仅在此协程写入，磁盘错误记日志并停止采集，避免把失败输出当成功；
         图表由显式离线 CLI 生成，不占用控制器循环。实际高负载延迟须 Ubuntu 测量。
@@ -503,12 +524,19 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
     def flow_stats_reply_handler(self, event: Any) -> None:
-        """Flow Statistics Reply 入口（T3-06）；关联 XID，最后一片前不完成 snapshot。"""
+        """将 event.msg Flow Statistics Reply 委托到关联器，返回None（T3-06/T4-01）。
+
+        更新分片/入口确认内存；错XID/旧连接忽略，最后一片前不完成snapshot。
+        不写CSV；消息/API及runtime事件I/O错误向框架传播。
+        """
         self._statistics_reply(event, "flow")
 
     @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
     def port_stats_reply_handler(self, event: Any) -> None:
-        """Port Statistics Reply 入口（T3-07）；原始累积 counter 委托模块计算增量。"""
+        """将 event.msg Port Statistics Reply 委托到关联器，返回None（T3-07）。
+
+        更新分片内存，原始累积counter由模块计算delta；不写CSV，消息/API错误传播。
+        """
         self._statistics_reply(event, "port")
 
     @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
@@ -609,7 +637,8 @@ class NetGuardianController(app_manager.RyuApp):
 
         参数: event.msg 提供 datapath、match/in_port、buffer_id 和 data；返回 None。
         异常: OpenFlow 构造/发送错误原样传播；不完整 IPv4 或无效地址记日志并丢弃。
-        副作用: 更新本交换机 MAC 表并按允许的策略发送 Flow_Mod/Packet_Out；无 IDS。
+        副作用: 更新本交换机 MAC 表并发送 Flow_Mod/Packet_Out；目标SYN交给入口IDS，
+        仅作为候选，完整统计确认后才计新流；活动缓解阻止匹配Packet_Out绕过DROP。
         """
         msg = event.msg
         datapath = msg.datapath

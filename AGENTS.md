@@ -3,12 +3,12 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 5 only**, explicitly approved on 2026-11-23.
-Implement Task 5 orchestration/metrics and necessary integration/test changes;
-preserve Phases 1-4. Real Ubuntu experiments remain pending and must not run here.
-The current instruction authorizes the Phase 5 commit and push to origin/main
-after successful local checks. Phase 6 and all later phases
-require review and explicit user approval before starting.
+Current authorized scope: **Phase 6 final local code audit/freeze**, explicitly
+approved on 2026-11-23. Correct demonstrated local defects and inadequate comments,
+audit all94 RTM mappings, preserve prior evidence and document remaining native work.
+The current instruction authorizes the Phase 6 commit and push to origin/main
+after successful local checks. Stop afterward. Ubuntu setup, real experiments,
+Docker images, final report/video/ZIP production remain outside this authorization.
 Never infer approval for the next phase from completion of the current one.
 
 The authoritative coursework source is `docs/reference/Coursework_II.pdf` (11 pages).
@@ -43,7 +43,7 @@ source conflicts rather than silently rewriting the coursework.
 23. Generate only genuine experimental results from the team's actual implementation and experiments.
 24. Never fabricate or alter screenshots, CSV files, graphs, or performance measurements as experimental evidence. PDF p.8 prohibits generative-AI-created visual evidence for submission; use the team's implementation/results and permitted conventional tools, and acknowledge AI use as required.
 25. Clearly distinguish local static/unit checks from Ubuntu integration tests; Windows checks cannot establish Mininet, Ryu, OVS, or network correctness.
-26. Document every additional Python module in the coursework report, including `config.py`, `policy.py`, `flow_tracker.py`, `tcp_server.py`, and `__init__.py` if submitted.
+26. Document every additional Python module in the coursework report, including `config.py`, `policy.py`, `flow_tracker.py`, `tcp_server.py`, `runtime.py`, and `__init__.py` if submitted.
 27. Avoid unnecessary code duplication, abstractions, files, and dependencies.
 28. Maintain consistent public interfaces and schemas in `docs/interface-contracts.md`; update affected documentation within the approved phase.
 29. Centralize configuration in `config.py`; avoid scattering addresses, policies, timeout values, or output paths.

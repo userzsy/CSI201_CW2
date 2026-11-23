@@ -1,4 +1,7 @@
-"""Task 3 流量单测：假 Host/socket/clock/ping，无 Windows 或 Mininet 网络操作。"""
+"""Task 3 流量单测：假 Host/socket/clock/ping，无 Windows 或 Mininet 网络操作。
+
+RTM：T3-02..05、T4-03及T5-01/07；假socket/clock不产生或验证wire pps。
+"""
 
 from dataclasses import asdict
 import io
@@ -158,6 +161,22 @@ class TrafficTests(unittest.TestCase):
         self.assertTrue(client.closed)
         factory.assert_called_once_with(socket.AF_INET,socket.SOCK_STREAM)
 
+    def test_icmp_cleanup_error_keeps_primary_and_closes_output_streams(self) -> None:
+        """T3-02/T5-01：ping停止失败仍关闭双管道；已有worker异常优先，无原异常则报告清理失败。"""
+        for primary in (None,RuntimeError('fixture ping read failed')):
+            process = Mock(returncode=0,stdout=io.StringIO(),stderr=io.StringIO())
+            process.communicate.return_value = ('1 packets transmitted, 1 received','')
+            process.communicate.side_effect = primary
+            cleanup_error = OSError('fixture ping stop failed')
+            expected = primary if primary is not None else cleanup_error
+            with self.subTest(primary=primary), patch.object(traffic.subprocess,'Popen',return_value=process), \
+                    patch.object(traffic,'_stop_process',side_effect=cleanup_error), \
+                    patch.object(traffic,'LOGGER',Mock()), self.assertRaises(type(expected)) as caught:
+                traffic._icmp_worker(self.options(mode='icmp'))
+            self.assertIs(caught.exception,expected)
+            self.assertTrue(process.stdout.closed)
+            self.assertTrue(process.stderr.closed)
+
     def test_high_rate_distinct_ports_and_per_connection_results(self) -> None:
         """四次连接使用四个不同源端口，每次一帧并关闭，不复用持久连接。"""
         clock, clients = Clock(), [FakeSocket() for _ in range(4)]
@@ -167,6 +186,24 @@ class TrafficTests(unittest.TestCase):
         self.assertEqual([c.bound[1] for c in clients],[20000,20001,20002,20003])
         self.assertTrue(all(c.closed and len(c.messages)==1 for c in clients))
         self.assertTrue(all('ended_at' in row for row in result.records))
+
+    def test_pacing_clock_crossing_due_never_requests_negative_sleep(self) -> None:
+        """T3-04：两次clock读取间跨过发送点仍须限速完成，不能向sleep传负数而崩溃。"""
+        current = [0.0]
+        def clock() -> float:
+            """每次读取推进70ms，模拟线程调度使due在计算等待量前已经过去。"""
+            current[0] += 0.07
+            return current[0]
+        def sleep(seconds: float) -> None:
+            """像真实time.sleep拒绝负数，同时仅推进内存时钟。"""
+            if seconds < 0:
+                raise ValueError('sleep length must be non-negative')
+            current[0] += seconds
+        client = FakeSocket()
+        result = traffic._tcp_worker(self.options(rate=2,duration=2),threading.Event(),
+                                     Mock(return_value=client),clock,sleep)
+        self.assertGreater(result.messages_sent,0)
+        self.assertTrue(client.closed)
 
     def test_failures_consume_ports_and_do_not_crash(self) -> None:
         """模拟缓解拒绝两次后恢复；失败也占用端口、记录错误并继续限速。"""
@@ -183,6 +220,15 @@ class TrafficTests(unittest.TestCase):
         clock, client = Clock(), FakeSocket(True)
         result = traffic._tcp_worker(self.options(),threading.Event(),Mock(return_value=client),clock,clock.sleep)
         self.assertEqual((result.attempts,result.failed_connections),(1,1))
+        self.assertTrue(client.closed)
+
+    def test_bind_failure_does_not_claim_a_connection_was_attempted(self) -> None:
+        """T3-05/T5-07：bind失败没有发出connect，不能让编排器把本机错误当作网络阻断。"""
+        clock,client = Clock(),FakeSocket()
+        client.bind = Mock(side_effect=OSError('fixture bind failed'))
+        result = traffic._tcp_worker(self.options(),threading.Event(),Mock(return_value=client),clock,clock.sleep)
+        self.assertFalse(result.records[0]['connect_attempted'])
+        self.assertFalse(result.records[0]['connected'])
         self.assertTrue(client.closed)
 
     def test_response_error_is_distinct_from_connect_failure(self) -> None:

@@ -2,6 +2,8 @@
 
 依赖标准库 unittest/mock 和真实 Codes.policy；在受控 sys.modules 上下文中加载
 实际 controller.py，不安装/运行 Ryu，不声称验证了 Ryu 线格式解析、序列化或事件循环。
+
+RTM：T2-01..10，支持T2-11..13的消息契约；不验证真实codec/交换机/超时。
 """
 
 from dataclasses import dataclass

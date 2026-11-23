@@ -2,6 +2,8 @@
 
 依赖标准库 unittest/mock、子进程导入检查和 Codes.config/topology。
 FakeMininet 仅记录 API 调用和故障，不实现转发、协议或替代网络模拟器。
+
+RTM：T1-01..04及T1-05..09的构建前提；fake API不替代baseline pingall/协议/流表证据。
 """
 
 from dataclasses import replace

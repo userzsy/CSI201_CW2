@@ -32,7 +32,10 @@ class _Handler(socketserver.BaseRequestHandler):
     """每客户端线程读取有界换行帧；连接断开/超时只结束本客户端。"""
 
     def handle(self) -> None:
-        """消费 payload、响应并记录实际接收字节；socket 错误记录后清理连接。"""
+        """无参数，从框架self.request消费帧并响应，返回None，登记/清理本客户端socket。
+
+        T3-03：按换行重组拆包/粘包，socket错误记日志并结束本连接，不伪造接收量。
+        """
         service = self.server.service
         received, error, buffer = 0, "", b""
         self.request.settimeout(config.SERVER_SETTINGS.socket_timeout_s)
@@ -105,14 +108,21 @@ class TCPService:
         try:
             self.thread.start()
         except BaseException:
-            self.server.server_close()
-            self.server = None
-            self.stopping.set()
+            try:
+                self.server.server_close()
+            except BaseException:
+                LOGGER.exception("accept线程启动后listener清理失败，保留原始启动异常")
+            finally:
+                self.server = None
+                self.stopping.set()
             raise
         return self
 
     def stop(self) -> None:
-        """先停止 accept，再关闭本服务客户端并等待线程；返回 None，关闭错误可见。"""
+        """无参数，先停止accept，再关闭本服务客户端并等待线程，成功返回None。
+
+        只处理本实例资源；底层关闭错误或线程未退出的RuntimeError传播，重复stop不重复执行。
+        """
         if self.stopping.is_set():
             return
         self.stopping.set()
@@ -137,6 +147,8 @@ def start_server(h7_host: Any, port: int = config.SERVER_SETTINGS.port) -> Any:
     """在 h7 namespace 启动服务，读取 READY 后返回拥有的 Popen；错误时终止该进程。
 
     参数必须是 h7 Host 和合法 port；等待有界，stdout 只含就绪记录，不靠 sleep 猜测。
+    返回Popen由调用方stop_server回收；非法参数抛ValueError，READY/reader/超时错误
+    传播并清理进程/输出句柄，二次清理错误仅日志记录，不覆盖原异常（T3-03/T5-01）。
     """
     if h7_host.name != config.PROTECTED_SERVER_HOST or type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("server 必须由 h7 Host 启动并使用合法 TCP port")
@@ -152,9 +164,13 @@ def start_server(h7_host: Any, port: int = config.SERVER_SETTINGS.port) -> Any:
         except Exception as error:
             ready.put(error)
 
-    reader = threading.Thread(target=read_ready, daemon=True)
-    reader.start()
+    reader = None
+    reader_started = False
     try:
+        # popen已成功，连reader创建/启动失败也必须回收拥有的h7进程。
+        reader = threading.Thread(target=read_ready, daemon=True)
+        reader.start()
+        reader_started = True
         line = ready.get(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
         if isinstance(line, Exception):
             raise RuntimeError("读取服务就绪失败") from line
@@ -163,22 +179,39 @@ def start_server(h7_host: Any, port: int = config.SERVER_SETTINGS.port) -> Any:
             raise RuntimeError("服务未确认 listen 就绪")
         return process
     except BaseException:
-        _stop_process(process)
-        process.stdout.close()
+        try:
+            _stop_process(process)
+        except BaseException:
+            LOGGER.exception("服务启动后清理失败，保留原始READY/reader异常")
+        finally:
+            try:
+                process.stdout.close()
+            except BaseException:
+                LOGGER.exception("服务stdout关闭失败，保留原始启动异常")
         raise
     finally:
-        reader.join(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
+        if reader_started:
+            reader.join(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
 
 
 def stop_server(server_handle: Any) -> None:
-    """结束 start_server 返回的专属进程并关闭 stdout；可重复调用，不杀其他服务。"""
-    _stop_process(server_handle)
-    if server_handle.stdout is not None:
-        server_handle.stdout.close()
+    """结束start_server返回的server_handle并finally关闭stdout，成功返回None。
+
+    仅清理拥有的进程，可重复调用；超时/进程错误传播，不按名称杀其他服务（T5-01）。
+    """
+    try:
+        _stop_process(server_handle)
+    finally:
+        if server_handle.stdout is not None:
+            server_handle.stdout.close()
 
 
 def main(argv: Optional[list] = None) -> None:
-    """namespace CLI 绑定 h7 配置地址，listen 后输出 READY；信号触发有序停止。"""
+    """解析可选argv（None读取命令行）在h7 namespace监听，退出成功返回None。
+
+    listen后才输出READY；SIGINT/SIGTERM触发有序停止。参数错误由argparse退出，
+    namespace/绑定/线程错误传播，finally关闭服务；宿主不能误启动实验（T3-03）。
+    """
     parser = argparse.ArgumentParser(description="Task 3 h7 TCP server (Mininet namespace only)")
     parser.add_argument("--port", type=int, default=config.SERVER_SETTINGS.port)
     options = parser.parse_args(argv)

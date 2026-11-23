@@ -1,4 +1,7 @@
-"""Task 5 指标单测：独立数字/事件 oracle，所有合成 CSV 只在自动清理的临时目录。"""
+"""Task 5 指标单测：独立数字/事件 oracle，所有合成 CSV 只在自动清理的临时目录。
+
+RTM：T5-10..14；独立数字oracle只验证公式/缺值/五轮汇总，不代表实际测量。
+"""
 
 import csv
 from dataclasses import replace

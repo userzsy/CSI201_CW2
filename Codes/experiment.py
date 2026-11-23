@@ -65,7 +65,8 @@ class RTTMeasurement:
 def parse_rtt(output: str) -> RTTMeasurement:
     """解析 Linux ping 的逐包 time= 与实际汇总；不把 time< 上界或 summary avg 当样本。
 
-    返回精确成功样本算术均值；重复 icmp_seq 只取一次，缺失/矛盾统计抛 ValueError。
+    output为实际ping stdout，返回RTTMeasurement，包含样本均值/失败/未测回复数。
+    重复icmp_seq只取一次；缺失/矛盾统计抛ValueError，无I/O（T5-10）。
     """
     summary = re.search(r"(\d+) packets transmitted, (\d+) (?:packets )?received", output)
     if summary is None:
@@ -119,7 +120,11 @@ def active_flow_metrics(events: list) -> dict:
 
 
 def timing_metrics(traffic_start_ns: int, alert: Optional[dict], barrier: Optional[dict]) -> dict:
-    """按指定公式计算两个 ms 指标；缺事件/错关联/负时间抛 ValueError，不用发送时刻替代。"""
+    """用runner的traffic_start_ns和controller的alert/barrier事件dict返回两个ms指标。
+
+    T5-12/13：检测=(ALERT-start)/1e6，响应=(Barrier-ALERT)/1e6，先整数相减。
+    缺事件/错关联/负时间抛ValueError，无I/O，不用Flow_Mod发送时刻替代。
+    """
     if alert is None or barrier is None:
         raise ValueError("缺少 ALERT 或 Barrier Reply，性能计时不完整")
     if (alert["type"] != "ALERT" or barrier["type"] != "BARRIER_CONFIRMED"
@@ -196,7 +201,11 @@ def collect_results(records: list, directory: Path, evaluation_id: str) -> list:
 
 @dataclass
 class SystemResources:
-    """本 run 唯一资源拥有者；部分启动也能按顺序尽力清理，不按进程名全局杀任务。"""
+    """本run唯一资源拥有者；部分启动也能尽力清理，不按进程名全局杀任务。
+
+    jobs保存(name, TrafficJob)，其余句柄分别归本run；next_source_port为下次预留起点，
+    cleanup_errors独立保留次要错误，cleaned保证外层多次finally不会重复销毁资源。
+    """
 
     context: RuntimeContext
     controller: Any = None
@@ -283,6 +292,8 @@ def start_system(system: SystemResources) -> SystemResources:
     """启动拥有的 Ryu、现有 Mininet 和 h7服务，等待机器状态/实际 listen/完整监控。
 
     部分失败时 cleanup 后原异常原样传播；不安装依赖、不改系统服务。
+    system为create_run创建的拥有者，返回同一SystemResources；会启动子进程/网络/服务，
+    依赖/就绪/超时/I/O错误传播，全部资源归本run清理（T5-01）。
     """
     LOGGER.info("starting run %s",system.context.run_id)
     try:
@@ -602,7 +613,10 @@ def verify_functionality(system: SystemResources) -> dict:
     if removed() is not None:
         raise RuntimeError("缓解在阻断/合法连续性探测前已移除，验证不完整")
     blocked = _traffic(system,"blocked_probe","high-rate-tcp","h8","h7",1,settings.probe_duration_s)
-    if blocked.attempts < 1 or blocked.successful_connections != 0 or removed() is not None:
+    # 本地bind/建socket失败不等于交换机阻断；要求每次记录确实进入connect且没有连接成功。
+    attempted = bool(blocked.records) and all(row.get("connect_attempted") is True and row.get("connected") is False
+                                            for row in blocked.records)
+    if blocked.attempts < 1 or not attempted or blocked.successful_connections != 0 or removed() is not None:
         raise RuntimeError("h8 TCP 阻断未被有效观察")
     system.context.emit("BLOCK_PROBE",dict(alert_event_id=alert["event_id"],attempts=blocked.attempts,connected=blocked.successful_connections))
     legitimate = _traffic(system,"legitimate_during_drop","tcp","h1","h7",settings.normal_rate_pps,settings.normal_duration_s)
@@ -714,7 +728,11 @@ def run_evaluation(mode: str, settings: config.ExperimentConfig, results_directo
 
 
 def main(argv: Optional[list] = None) -> None:
-    """显式 CLI 才执行；先校验参数/Ubuntu/root/输出范围，import 与 --help 无运行副作用。"""
+    """解析可选argv（None读取命令行）并运行指定模式，成功返回None（T5-01..14）。
+
+    先校验参数/Ubuntu/root/输出范围；argparse错误SystemExit2，评价不完整SystemExit1，
+    输出I/O错误传播。真实入口启动拥有资源并写结果，import/--help无运行副作用。
+    """
     parser = argparse.ArgumentParser(description="Task 5 NetGuardian integration; real runs require course Ubuntu/root")
     parser.add_argument("--mode",choices=("functional","performance","all"),required=True)
     parser.add_argument("--runs",type=int,default=config.EXPERIMENT_SETTINGS.runs)

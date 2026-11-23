@@ -45,7 +45,10 @@ def write_json(path: Path, value: dict) -> None:
 
 
 def read_json(path: Path) -> Optional[dict]:
-    """读取完整原子 JSON，文件尚未出现返回 None；损坏/非对象数据抛 ValueError。"""
+    """从path只读完整原子JSON并返回dict，文件尚未出现返回None，无写入副作用。
+
+    损坏/非对象数据抛ValueError，其他I/O错误传播，不把坏状态当作就绪（T5-01）。
+    """
     try:
         value = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -157,7 +160,11 @@ class RuntimeContext:
 
     @classmethod
     def from_environment(cls) -> Optional["RuntimeContext"]:
-        """Ryu 子进程读取已创建 manifest；无集成环境时返回 None，原手动控制器行为不变。"""
+        """无参数，从Ryu子进程环境/已有manifest返回本run的RuntimeContext或None。
+
+        两个环境键均缺失时返回None；run/路径/schema非法抛ValueError，读取错误传播。
+        只读文件，不启动资源或写状态；保留原手动控制器行为（T5-01/09）。
+        """
         run_id, directory = os.environ.get("NETGUARDIAN_RUN_ID"), os.environ.get("NETGUARDIAN_RUN_DIR")
         if run_id is None and directory is None:
             return None

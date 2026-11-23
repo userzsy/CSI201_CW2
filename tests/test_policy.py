@@ -2,6 +2,8 @@
 
 仅依赖 unittest、dataclasses 和 Codes.policy；IPv4 决策的实际转发/ARP 分流由
 test_controller.py 的适配器单测另行检查，不能把此模块通过称为网络已连通。
+
+RTM：T2-06/07/08/09；纯IPv4决策与实际连通性分开。
 """
 
 from dataclasses import FrozenInstanceError
