@@ -247,7 +247,11 @@ FLOW_TABLE_ID = 0
 
 @dataclass(frozen=True)
 class TrafficSettings:
-    """Task 3 建议默认值，非 PDF 测量值；pps 与 connections/s 分开命名。"""
+    """Task 3 工程默认值，非PDF测量值；不改变既有数值或安全实验参数。
+
+    packet_rate_pps为ICMP目标包/s、普通TCP目标数据段/s（TCP_INFO独立测量）；
+    connection_rate_per_s仅用于不同五元组连接尝试/s，不能混作实际段数或消息数。
+    """
 
     packet_rate_pps: float = 10.0
     connection_rate_per_s: float = 50.0

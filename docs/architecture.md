@@ -421,7 +421,7 @@ and threshold in the final report. No live defaults are implemented in Phase 0.
 
 | Issue | Source / distinction | Proposed resolution / pending validation |
 |---|---|---|
-| C-01 filename case | p.5 `experiment.py`; p.6 `Experiment.py` | User selects lowercase canonical; confirm packaging spelling; never duplicate by case |
+| C-01 filename case | p.5 `experiment.py`; p.6 `Experiment.py` | CLOSED internally by user2026-11-24: lowercase experiment.py for development/imports/commands/submission; PDF discrepancy preserved, no teacher confirmation claimed |
 | C-02 topology all-host reachability vs policy | p.2 all-host Task 1; p.3 h6-h7 denial | Separate baseline lab controller evidence from team controller evidence; preserve both requirements |
 | C-03 h8 policy omitted | Table 2 lists h1-h6; Task 4 requires h8 baseline and recovery | Proposed default allow outside listed denial; label this inference |
 | C-04 broad forwarding hides new flows | Engineering risk for p.4 five-tuples | Protocol/IPv4/TCP exact matches for protected TCP; inspect every overlapping rule and cold/warm-table tests |
@@ -433,7 +433,7 @@ and threshold in the final report. No live defaults are implemented in Phase 0.
 | C-10 event coordination | Engineering risk for Packet_In plus stats | Phase 3 implements one hub scheduler, request correlation/deadlines and single CSV writer; no duplicate event owner; native timing pending |
 | C-11 active-flow metric sampling | p.5 excludes table-miss but gives no sampling instant or aggregate | Phase 5 request selects peak complete network sum, supplementary mean and full series; native sampling validation pending |
 | C-12 traffic-volume graph | p.4 does not specify byte/packet, delta/cumulative, or network scope | Phase 3 uses reset-aware host-ingress RX deltas, separate switch Mbps series and explicit gaps; preserves raw flow/port counters |
-| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Phase 3 traffic defaults retained; Phase 4 W5/threshold5/low1/high10/hard15 are uncalibrated; actual wire pps remains F-07 Ubuntu work |
+| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Defaults unchanged; normal TCP target data-segment cadence plus independent TCP_INFO counter deltas/MSS/actual duration/deviation implemented; native rate validation pending |
 | C-14 mitigation timing accuracy | p.5 effective installation; no clock/probe method | Phase 5 request selects runner-launch ns and correlated Barrier Reply ns; separate actual functional probes; validate clock/dispatch/Barrier behavior in Ubuntu |
 | C-15 permitted VM packages / launch mode | p.8 supplied VM, no versions/API/plotting choice supplied | Inventory course VM later; no installs or environment changes now; check package vs ryu-manager import paths |
 | C-16 /16 group labels | Fig.1 groups share 10.0.0.0/16; Table 1 all /16 | Preserve addresses and topology; do not infer routed or VLAN segmentation |
@@ -467,3 +467,33 @@ codec/Barrier/expiry, achievable wire packet rate and all actual measurements ar
 pending Ubuntu. F-07/T3-04 remains a partial rate contract: normal TCP pacing is
 application messages/s, not a guarantee of TCP packets/s. Freeze does not resolve
 that gap by relabeling the PDF requirement or adding an unapproved traffic tool.
+
+## G. Targeted T3-04 and C-01 correction - 2026-11-24
+
+This section supersedes only the rate-measurement gap and internal filename
+decision recorded at the Phase6 boundary above. The source and historical audits
+are preserved. C-01 is internally closed by the user's explicit lowercase choice;
+no actual path/import/command uses Experiment.py and no teacher confirmation is claimed.
+
+Normal TCP retains its persistent connection and h7 newline request/OK response.
+TCP_NODELAY plus at-most-MSS frames (payload capped at observed snd_mss-1) reduces
+segmentation/coalescence pressure; it is not itself packet evidence. Each next send
+slot starts at least1/target after the actual prior send start or after a slower
+exchange completes, so scheduling delay/slow responses do not accumulate catch-up.
+Application response throughput can limit achieved rate; the actual deviation is recorded.
+
+One measurement mechanism only: Linux TCP_INFO on that existing socket, first
+after connect/before data and last before close. Data and total outgoing segment
+deltas are independent from acknowledged application messages. Preserve raw
+counters, monotonic sample bounds, actual duration, data/total rates and signed
+target deviation. Total includes control segments in that window, not the prior
+handshake or later FIN. Kernel counters include retransmitted data and use logical
+segment accounting across GSO; they do not certify physical NIC packets/delivery.
+Old/short layouts, unsupported APIs and invalid counters/timing retain null rates
+and explicit unavailable/invalid state. No extra socket/thread, capture engine,
+dependency, network setting or connection is added for measurement.
+
+F-07's missing control/independent-measurement code is corrected locally; native
+low-load two-rate validation remains UBUNTU VALIDATION PENDING. No course Ubuntu
+VM was available here. Task1/2, Task4 IDS/mitigation (including cookie rule_role
+classification), and Task5 metric definitions/CSV schemas are unchanged.

@@ -1,8 +1,9 @@
 """Task 3 的 ICMP、持久 TCP 与不同五元组 TCP（PDF pp.3-4，T3-02..05）。
 
 父进程仅用 Mininet Host.popen(argv, shell=False) 在源主机 namespace 启动本文件。
-子进程使用 ping/标准库 socket；导入不启动网络。普通 TCP 的请求 pps 表示应用
-消息节奏，TCP_NODELAY 不能保证线上的分段/重传包速率，实际 pps 必须在 Ubuntu 测量。
+子进程使用 ping/标准库 socket；导入不启动网络。普通 TCP 以MSS内单帧控制目标
+数据段节奏，以Linux TCP_INFO独立记录实际段率；消息/控制段/连接率分别记录。
+TCP_NODELAY不等于包数保证，内核段数也不等于NIC线上抓包；原生验证仍待Ubuntu。
 高速模式的 rate 单位明确为 connections/s，不以持久连接重复写入冒充新五元组。
 """
 
@@ -17,6 +18,7 @@ from pathlib import Path
 import re
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -30,6 +32,78 @@ else:
 
 
 LOGGER = logging.getLogger(__name__)
+
+# Linux UAPI tcp_info v4.6+稳定前缀：8字节头、24*u32、4*u64、6*u32，共160字节。
+# 仅Linux native endian读取固定u32；短旧内核结构拒绝，不猜测data计数或退回消息计数。
+TCP_INFO_SIZE = 160
+TCP_INFO_MSS_OFFSET = 16
+TCP_INFO_TOTAL_OFFSET = 136
+TCP_INFO_DATA_OFFSET = 156
+
+
+def _parse_tcp_info(raw: bytes) -> dict:
+    """纯解析Linux tcp_info前160字节，返回snd_mss/data_segs_out/segs_out整数dict。
+
+    T3-04：布局依据Linux v4.6 UAPI，后续字段忽略；短结构或异常字段抛ValueError。
+    计数是每socket内核发送段数（含数据重传），不是应用消息或物理NIC抓包，无I/O。
+    """
+    if not isinstance(raw, bytes) or len(raw) < TCP_INFO_SIZE:
+        raise ValueError("TCP_INFO缺少v4.6+ data_segs_out前缀（至少160字节）")
+    mss, data, total = (struct.unpack_from("=I",raw,offset)[0] for offset in
+                        (TCP_INFO_MSS_OFFSET,TCP_INFO_DATA_OFFSET,TCP_INFO_TOTAL_OFFSET))
+    if not 2 <= mss <= 65535 or data > total:
+        raise ValueError("TCP_INFO MSS/段计数不一致，不能认作有效测量")
+    return dict(send_mss_bytes=mss,data_segments=data,total_segments=total)
+
+
+def _read_tcp_info(client: Any) -> dict:
+    """只读已有Linux TCP socket的TCP_INFO，返回归一化快照；不打开额外socket/线程。
+
+    非Linux/无常量抛OSError；getsockopt错误或布局ValueError由worker记录为不可用。
+    不修改网络设置，且不会把全连接总段数当作data-only包数（T3-04）。
+    """
+    if sys.platform != "linux" or not hasattr(socket,"TCP_INFO"):
+        raise OSError("Linux TCP_INFO不可用；实际段率未验证")
+    return _parse_tcp_info(client.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,TCP_INFO_SIZE))
+
+
+def _tcp_rate_summary(target: float, messages: int, elapsed: float,
+                      first: Optional[dict], last: Optional[dict], error: str = "") -> dict:
+    """用同socket首末内核计数和monotonic窗口计算段率/偏差，返回结果字段dict，无I/O。
+
+    T3-04：data_delta/elapsed与messages/elapsed独立；纯ACK等只进入total_delta。
+    不猜测u32回绕；无测量/计数回退/非法时长均保留空实测值及明确状态，不以目标补零。
+    偏差=(observed-target)/target*100，正负状态不使用未经课程规定的误差容限。
+    target为目标段/s，messages为已确认消息数，elapsed为秒；first/last为同socket快照，
+    error保留能力失败原因。非法target/messages抛ValueError，其余缺值通过状态返回。
+    """
+    if (isinstance(target,bool) or not isinstance(target,(int,float)) or not math.isfinite(target) or target <= 0
+            or type(messages) is not int or messages < 0):
+        raise ValueError("目标段率须为有限正数，应用消息数须为非负整数")
+    time_valid = isinstance(elapsed,(int,float)) and not isinstance(elapsed,bool) and math.isfinite(elapsed) and elapsed >= 0
+    duration_valid = time_valid and elapsed > 0
+    result = dict(target_packet_rate_pps=target,application_message_count=messages,
+                  measurement_duration_s=elapsed if time_valid else None,
+                  application_message_rate_per_s=messages/elapsed if duration_valid else None,
+                  observed_tcp_data_segments=None,observed_tcp_data_rate_pps=None,
+                  observed_tcp_total_segments=None,observed_tcp_total_rate_pps=None,
+                  rate_deviation_percent=None,rate_measurement_method="LINUX_TCP_INFO_DELTA",
+                  rate_measurement_status="UNAVAILABLE",rate_measurement_error=error,rate_control_status="UNVERIFIED")
+    if first is None or last is None:
+        return result
+    data, total = last["data_segments"]-first["data_segments"],last["total_segments"]-first["total_segments"]
+    if data < 0 or total < 0 or data > total:
+        result.update(rate_measurement_status="INVALID_COUNTERS",rate_measurement_error="TCP_INFO计数回退/回绕或data大于total；不猜测差值")
+        return result
+    result.update(observed_tcp_data_segments=data,observed_tcp_total_segments=total)
+    if not duration_valid:
+        result.update(rate_measurement_status="INVALID_DURATION",rate_measurement_error="实际monotonic测量窗口必须为有限正秒数")
+        return result
+    observed = data/elapsed
+    result.update(observed_tcp_data_rate_pps=observed,observed_tcp_total_rate_pps=total/elapsed,
+                  rate_deviation_percent=(observed-target)/target*100,rate_measurement_status="MEASURED",
+                  rate_control_status="BELOW_TARGET" if observed < target else ("ABOVE_TARGET" if observed > target else "AT_TARGET"))
+    return result
 
 
 def utc_now() -> str:
@@ -57,6 +131,9 @@ class TrafficResult:
     messages_sent 是收到完整成功响应的 TCP 应用消息数（ICMP 为实际发送数），
     不声称等于线上 TCP 包数；连接成功但响应失败仍记录为已连接加消息错误。
     records中的connect_attempted区分本地socket/bind错误与真正进入connect的失败探测。
+    普通TCP另记目标data段/s、同socket TCP_INFO增量/实际monotonic窗口/偏差与消息率；
+    握手前与close后的控制段不在窗口内。缺能力/坏counter/零时长不伪造PPS，其他模式
+    rate_measurement_status=NOT_APPLICABLE。请求payload与MSS内实际payload分别保留。
     """
 
     mode: str
@@ -70,6 +147,22 @@ class TrafficResult:
     records: list = field(default_factory=list)
     errors: list = field(default_factory=list)
     interrupted: bool = False
+    target_packet_rate_pps: Optional[float] = None
+    application_message_count: Optional[int] = None
+    application_message_rate_per_s: Optional[float] = None
+    measurement_duration_s: Optional[float] = None
+    observed_tcp_data_segments: Optional[int] = None
+    observed_tcp_data_rate_pps: Optional[float] = None
+    observed_tcp_total_segments: Optional[int] = None
+    observed_tcp_total_rate_pps: Optional[float] = None
+    rate_deviation_percent: Optional[float] = None
+    rate_measurement_method: Optional[str] = None
+    rate_measurement_status: str = "NOT_APPLICABLE"
+    rate_measurement_error: str = ""
+    rate_control_status: str = "NOT_APPLICABLE"
+    tcp_send_mss_bytes: Optional[int] = None
+    requested_payload_size: Optional[int] = None
+    effective_payload_size: Optional[int] = None
 
 
 def validate_parameters(mode: str, source: str, destination: str, rate: float,
@@ -77,7 +170,8 @@ def validate_parameters(mode: str, source: str, destination: str, rate: float,
                         count: Optional[int] = None, source_port_start: Optional[int] = None) -> None:
     """校验 mode/主机名/rate/duration/port/payload/count/source_port_start，返回None。
 
-    T3-04/05：rate为ICMP包/s、TCP消息/s或连接尝试/s；duration为秒，payload为字节。
+    T3-04/05：rate为ICMP包/s、普通TCP目标数据段/s或高速连接尝试/s；duration为秒。
+    payload为请求字节数；普通TCP获取MSS后记录并限制到MSS-1（留出换行），而非猜测包数。
     count只限ICMP；可选source_port_start只限逐连接模式。非法值抛ValueError，无I/O。
     """
     if mode not in ("icmp", "tcp", "high-rate-tcp"):
@@ -236,7 +330,8 @@ def run_tcp(source_host: Any, destination: str = "h7", packet_rate_pps: float = 
             payload_size: int = config.TRAFFIC_SETTINGS.payload_size) -> TrafficResult:
     """在source_host向destination/port用一个持久TCP发送消息，返回TrafficResult。
 
-    packet_rate_pps是请求应用消息/s，duration_s为秒，payload_size为字节；不保证wire pps。
+    packet_rate_pps为目标TCP数据段/s，duration_s为秒，payload_size为请求字节数。
+    MSS可用时将实际payload限制在MSS-1并记录；TCP_INFO独立计段/总段率，不用消息数替代。
     参数/worker/超时错误传播，连接失败计入结果且不重连；拥有资源有序清理（T3-03/04）。
     """
     return _run_host(source_host, "tcp", destination, packet_rate_pps, duration_s, port, payload_size)
@@ -272,16 +367,29 @@ def _exchange(client: Any, payload: bytes) -> None:
 
 
 def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socket.socket,
-                clock: Any = time.monotonic, sleep: Any = time.sleep) -> TrafficResult:
+                clock: Any = time.monotonic, sleep: Any = time.sleep,
+                info_reader: Any = _read_tcp_info) -> TrafficResult:
     """socket 边界可注入；顺序尝试限速、不追赶突发，失败消耗源端口且绝不复用。
 
     连接/响应超时可降低实际速率，记录实际尝试，不声称达到请求速率。普通 TCP
     只建一次连接，高速 TCP 每次建/关连接；所有路径 finally close。
+    普通TCP在连接后/关闭前各读一次同socket TCP_INFO，不增加捕获资源。MSS内单帧+
+    send起点间隔控制目标段率，读失败只标UNAVAILABLE，不影响正常服务/IDS高低速语义。
     """
     result = TrafficResult(options.mode, utc_now())
     start = clock()
     deadline, due = start + options.duration, start
     client = None
+    rate_first, rate_started, rate_error = None, None, ""
+    payload_size = options.payload_size
+    if options.mode == "tcp":
+        result.target_packet_rate_pps = options.rate
+        result.application_message_count = 0
+        result.rate_measurement_method = "LINUX_TCP_INFO_DELTA"
+        result.rate_measurement_status = "NOT_CONNECTED"
+        result.rate_control_status = "UNVERIFIED"
+        result.requested_payload_size = options.payload_size
+        result.effective_payload_size = payload_size
     try:
         while not stop.is_set() and clock() < deadline:
             if options.mode == "high-rate-tcp" and result.attempts >= math.ceil(options.rate * options.duration):
@@ -320,10 +428,22 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
                     record["ended_at"] = utc_now()
                     if options.mode == "tcp":
                         break
+                if options.mode == "tcp" and client is not None:
+                    try:
+                        rate_first = info_reader(client)
+                        result.tcp_send_mss_bytes = rate_first["send_mss_bytes"]
+                        payload_size = min(payload_size,result.tcp_send_mss_bytes-1)
+                        result.effective_payload_size = payload_size
+                        record["tcp_info_start"] = dict(rate_first)
+                    except (OSError,ValueError,AttributeError) as error:
+                        rate_error = f"{type(error).__name__}: {error}"
+                    rate_started = clock()
+                    record["rate_start_mono_s"] = rate_started
             if client is not None:
                 try:
                     client.settimeout(min(config.SERVER_SETTINGS.socket_timeout_s, max(0.001, deadline - clock())))
-                    _exchange(client, b"x" * options.payload_size)
+                    send_started = clock() if options.mode == "tcp" else None
+                    _exchange(client, b"x" * payload_size)
                     result.messages_sent += 1
                 except OSError as error:
                     result.records[-1]["error"] = str(error)
@@ -336,11 +456,31 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
                         client = None
                         result.records[-1]["ended_at"] = utc_now()
             # 起始时间至少相隔 1/rate；连接耗时过长后不积累补发债务。
-            due = max(due + 1.0 / options.rate, clock())
+            # normal用实际send起点重新排下一个槽；调度延迟或慢响应不积累“补发债务”。
+            due = max((send_started if options.mode == "tcp" else due) + 1.0 / options.rate, clock())
     finally:
         if client is not None:
-            client.close()
-            result.records[-1]["ended_at"] = utc_now()
+            try:
+                if options.mode == "tcp" and rate_started is not None:
+                    last = None
+                    if rate_first is not None:
+                        try:
+                            last = info_reader(client)
+                            result.records[-1]["tcp_info_end"] = dict(last)
+                        except (OSError,ValueError,AttributeError) as error:
+                            rate_error = f"{type(error).__name__}: {error}"
+                    rate_ended = clock()
+                    result.records[-1]["rate_end_mono_s"] = rate_ended
+                    for name,value in _tcp_rate_summary(options.rate,result.messages_sent,rate_ended-rate_started,
+                                                       rate_first,last,rate_error).items():
+                        setattr(result,name,value)
+            finally:
+                client.close()  # TCP_INFO只读已有句柄；测量错误也走同一socket关闭路径。
+                result.records[-1]["ended_at"] = utc_now()
+        if options.mode == "tcp":
+            result.application_message_count = result.messages_sent
+            if rate_started is None:
+                result.rate_measurement_error = "未建立正常TCP连接，实际段率不可用"
         result.interrupted = stop.is_set()
         result.ended_at = utc_now()
     return result
@@ -390,14 +530,15 @@ def main(argv: Optional[list] = None) -> None:
 
     argv 为可选参数列表；错误由 argparse/异常给出非零退出；Ctrl+C 清理资源。
     """
-    parser = argparse.ArgumentParser(description="Task 3 namespace traffic; ICMP pps / TCP message pps / high-rate connections/s")
+    parser = argparse.ArgumentParser(description="Task 3 namespace traffic; ICMP packets/s / TCP target data segments/s / high-rate connections/s")
     parser.add_argument("--mode", choices=("icmp", "tcp", "high-rate-tcp"), required=True)
     parser.add_argument("--source", required=True)
     parser.add_argument("--destination", default=config.PROTECTED_SERVER_HOST)
-    parser.add_argument("--rate", type=float, default=None, help="icmp: packets/s; tcp: requested application messages/s; high-rate-tcp: connections/s")
+    parser.add_argument("--rate", type=float, default=None, help="icmp: packets/s; tcp: target data segments/s (TCP_INFO measured); high-rate-tcp: connections/s")
     parser.add_argument("--duration", type=float, default=config.TRAFFIC_SETTINGS.duration_s)
     parser.add_argument("--port", type=int, default=config.SERVER_SETTINGS.port)
-    parser.add_argument("--payload-size", type=int, default=config.TRAFFIC_SETTINGS.payload_size)
+    parser.add_argument("--payload-size", type=int, default=config.TRAFFIC_SETTINGS.payload_size,
+                        help="requested bytes; normal TCP caps payload at observed MSS-1 and records effective bytes")
     parser.add_argument("--count", type=int)
     parser.add_argument("--source-port-start", type=int, help="high-rate-tcp: reserve distinct ports across jobs in one run")
     options = parser.parse_args(argv)

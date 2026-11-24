@@ -234,7 +234,7 @@ below so the runner can stop abnormal traffic while waiting for controller event
 | Actual interface | Inputs / result / failure |
 |---|---|
 | run_icmp(source_host, destination, packet_rate_pps=10, duration_s=10, count=None) -> TrafficResult | Source Mininet Host; configured destination name; actual ping counters/raw output; optional count caps ceil(rate*duration) |
-| run_tcp(source_host, destination="h7", packet_rate_pps=10, duration_s=10, port=5001, payload_size=128) -> TrafficResult | One persistent connection; paced acknowledged application messages; no automatic reconnect |
+| run_tcp(source_host, destination="h7", packet_rate_pps=10, duration_s=10, port=5001, payload_size=128) -> TrafficResult | One persistent connection; target data segments/s, MSS-bounded frame cadence and independent TCP_INFO deltas; no automatic reconnect |
 | run_high_rate_tcp(source_host, destination="h7", connection_rate_per_s=50, duration_s=10, port=5001, payload_size=128, source_port_start=None) -> TrafficResult | h8 only; one new source port/connection per attempt, one message then close; failures recorded and pacing continues |
 | validate_parameters(mode, source, destination, rate, duration, port, payload_size, count=None, source_port_start=None) -> None | Pure; ValueError before launch for invalid/nonfinite/nonpositive values, names/scope, ports/payload or source-port budget |
 | start_traffic(source_host, mode, destination, rate, duration, port=5001, payload_size=128, count=None, source_port_start=None) -> TrafficJob | Existing Host.popen worker/argv, no duplicated socket logic; returns owned process handle, dispatch ns and reserved source-port end |
@@ -263,10 +263,12 @@ interpolation. CLI executes only within a Linux namespace distinct from PID 1's
 root network namespace, and binds configured source IP. Pure imports have no
 Ryu/Mininet/socket side effects. ICMP uses the existing Linux ping with -I/-i/-c/-w,
 interrupts at duration to collect actual summary, and preserves raw stdout/stderr.
-Normal TCP uses TCP_NODELAY and requested application-message pps; TCP buffering,
-segmentation, ACKs and retransmits mean this cannot prove on-wire packet pps.
+Normal TCP now uses TCP_NODELAY, observed-MSS-bounded frames and a target data
+segment/s cadence, independently measured through Linux TCP_INFO as specified below.
+TCP buffering/segmentation/retransmits/offloading still prevent a physical-wire guarantee.
 High-rate --rate is explicitly connections/s. Slow connections lower achieved
-rate, without catch-up bursts. F-07's VM packet-rate validation remains pending.
+rate, without catch-up bursts. F-07's control/measurement code is locally corrected;
+actual VM packet-rate validation remains pending.
 
 Source ports ascend from config.TRAFFIC_SETTINGS.first_source_port (20000) through
 last_source_port (60999), once per run, including failed attempts. Reject a planned
@@ -278,6 +280,57 @@ concurrent clients with standard-library ThreadingTCPServer; frame limit 65536,
 timeout checks do not close valid idle persistent clients. stop closes owned
 sockets and joins accept/handler threads. Connection logs record timestamp,
 client address, actual received payload bytes and errors, not synthetic evidence.
+
+### Targeted normal-TCP packet-rate contract - 2026-11-24
+
+Only mode=tcp adds the following TrafficResult fields. Existing fields/CLI/function
+signatures remain compatible; _tcp_worker additionally accepts an injected
+info_reader(client) for local tests. Other modes use NOT_APPLICABLE/null fields.
+
+| Exact fields | Units / semantics |
+|---|---|
+| target_packet_rate_pps | Requested outgoing data segments/s, not connection or response rate |
+| application_message_count, application_message_rate_per_s | Actual acknowledged frames and frames/actual window; separate from segment counters |
+| measurement_duration_s | Actual monotonic read-to-read window seconds, may differ from requested run duration |
+| observed_tcp_data_segments, observed_tcp_data_rate_pps | Same-socket data_segs_out delta and delta/duration; includes retransmitted data, excludes pure ACK |
+| observed_tcp_total_segments, observed_tcp_total_rate_pps | segs_out delta and delta/duration, including in-window non-data controls |
+| rate_deviation_percent | (observed data rate-target)/target*100; no official tolerance invented |
+| rate_measurement_method | LINUX_TCP_INFO_DELTA in normal TCP; null in other modes |
+| rate_measurement_status | MEASURED, UNAVAILABLE, INVALID_COUNTERS, INVALID_DURATION, NOT_CONNECTED; other modes NOT_APPLICABLE |
+| rate_measurement_error | Capability/layout/read/count/time reason; does not masquerade as a TCP service failure |
+| rate_control_status | BELOW_TARGET, ABOVE_TARGET, AT_TARGET (exact comparison), or UNVERIFIED; other modes NOT_APPLICABLE |
+| tcp_send_mss_bytes, requested_payload_size, effective_payload_size | Initial snd_mss, requested bytes and actual min(requested,MSS-1) bytes before the newline |
+
+The connection record preserves tcp_info_start/tcp_info_end normalized counters
+and rate_start_mono_s/rate_end_mono_s. Counter snapshots bound sending after the
+connection handshake and before close; SYNs before baseline and later FIN/close
+are excluded. No claim is made to a full-lifecycle TCP count, physical NIC count
+or remote delivery. The existing requested duration still bounds the worker
+including setup; PPS uses its actual post-connect measurement window instead.
+
+_parse_tcp_info reads only Linux native-endian UAPI u32 values at byte16(snd_mss),
+136(segs_out),156(data_segs_out), with a returned prefix of at least160 bytes.
+These fields are present in Linux v4.6 and retain their offsets in later UAPI;
+new trailing fields are ignored. Short/old structures or inconsistent MSS/counts
+are unavailable, never zero-filled. _read_tcp_info uses getsockopt on the existing
+AF_INET/SOCK_STREAM socket; no AF_PACKET/observer/thread or second mechanism.
+The measurement reader has no separate resource lifecycle: finally closes the
+same client even if the final read fails or an exchange is interrupted.
+
+_tcp_rate_summary calculates integer counter differences before dividing by a
+finite positive monotonic window. Invalid target/message inputs raise ValueError;
+counter regressions (including possible u32 wrap) are INVALID_COUNTERS without a
+guessed wrap count. Zero duration retains observed deltas but no rate; a genuine
+zero counter delta over positive duration is measured zero. Missing snapshots
+retain null segment/rate/deviation, while actual message count/duration remain visible.
+
+MSS and TCP_NODELAY reduce extra segmentation/coalescence; next-send timestamps
+use actual starts to prevent catch-up. They are not assumed to imply one message
+equals one kernel segment. Linux counts segments via tcp_skb_pcount, including
+GSO logical segments and data retransmissions; counters are TCP-stack transmission
+accounting before lower-layer delivery, not packet capture proof. Response latency,
+congestion, retransmits, scheduling and MSS changes can cause target deviation.
+Native two-target low-load validation is still pending in the provided Ubuntu VM.
 
 ## monitoring.py
 
@@ -666,6 +719,10 @@ or become zero. Other configured run counts do not produce coursework means.
 No actual performance CSVs/results have been generated on Windows.
 
 ## Cross-module consistency checklist
+
+Canonical naming decision (user2026-11-24): all actual imports, commands and
+submission inventory use lowercase experiment.py. C-01 is internally closed;
+the original PDF p.5/p.6 discrepancy and absence of teacher confirmation remain facts.
 
 The same config provides exact topology, policy identities, timeouts and units.
 Only controller sends OpenFlow messages; only one tracker counts first TCP

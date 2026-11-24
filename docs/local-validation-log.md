@@ -856,3 +856,129 @@ FINAL REPORT AND VIDEO: **PENDING.**
 Commit exactly test: complete final local code audit; push origin/main without
 force and verify clean tree/local-tracking-remote equality. Actual SHA/push outcome
 belongs to the post-execution handoff. **STOP after Phase6; wait for next instruction.**
+
+## Q. Targeted TCP packet rate and canonical entry fix
+
+Date: **2026-11-24**, Asia/Shanghai. User-authorized scope only T3-04/F-07/C-13
+normal TCP packet-rate control/measurement and C-01 lowercase experiment.py.
+Baseline HEAD=origin/main=remote main3e5ce495e24bf6c2bb22e20efab33347518af996,
+branch main, correct origin, clean initial tree. Fresh compileall passed; existing
+276 tests passed in3.396s before changes. No user modifications overwritten.
+Read the requested docs and original11-page PDF, focusing onpp3-6/8-11. Earlier
+Phase0-6 results above and the original Phase0 audit are protected historical facts.
+The Phase6 report receives an append-only targeted follow-up, not a rewritten verdict.
+
+### Root cause and selected mechanism
+
+Original normal TCP: one real connection, requested payload plus newline, sendall,
+TCP_NODELAY, wait for complete OK newline, monotonic due-time loop. This limits
+acknowledged application-message starts, not TCP packet count. One message can
+span MSS boundaries or have retransmits; TCP buffering/coalescence, pure ACK,
+SYN/FIN and ACK piggybacking make a message count different from data/total segments.
+Response latency limits maximum serial throughput. The old due-time grid could
+shorten the next actual start gap after scheduling delay; normal mode now anchors
+each next slot to the actual preceding send start, with no catch-up burst.
+
+Kept the same persistent normal TCP/service/protocol/CLI and all numeric defaults.
+Read initial send MSS, cap actual payload at min(requested,MSS-1) including newline
+overhead, and retain requested/effective values. Only one primary measurement:
+standard-library getsockopt(TCP_INFO) on the already owned Linux TCP socket.
+No AF_PACKET observer, extra socket/thread, fake handshake, alternate generator,
+new package or network-setting change. No feedback burst or extra connections.
+
+Layout review uses the primary
+[Linux v4.6 UAPI](https://raw.githubusercontent.com/torvalds/linux/v4.6/include/uapi/linux/tcp.h):
+snd_mss at byte16, segs_out at136, data_segs_out at156, native-endian u32, requiring
+returned length>=160. The corresponding field is absent from the
+[v4.5 header](https://raw.githubusercontent.com/torvalds/linux/v4.5/include/uapi/linux/tcp.h).
+The parser checks returned length and MSS/count consistency rather than assuming
+every Linux kernel has the extended fields. Later trailing fields are ignored.
+[Linux TCP output source](https://raw.githubusercontent.com/torvalds/linux/master/net/ipv4/tcp_output.c)
+increments payload-bearing data segments and total segments using tcp_skb_pcount;
+[TCP_INFO producer](https://raw.githubusercontent.com/torvalds/linux/master/net/ipv4/tcp.c)
+exports the socket counters. These are kernel-accounted logical transmissions,
+including data retransmits/GSO segments, not a physical NIC capture or delivery proof.
+
+The first snapshot follows connect/before first payload; the last precedes close.
+Counter data/total deltas divided by actual monotonic duration yield distinct
+observed data/total rates. Total contains in-window controls, not earlier handshake
+or later FIN. Raw counters/times remain in the connection record. App count/rate
+comes from actual acknowledged messages, never substituted for data count.
+Signed deviation=(observed_data_rate-target)/target*100. Exact BELOW/ABOVE/AT
+states are descriptive; no PDF-official error tolerance is invented. Slow responses,
+loss, congestion, scheduling, retransmits or later MSS changes may cause deviation.
+
+Missing API/short layout/read failures mean UNAVAILABLE and null actual count/rate/
+deviation. Bad deltas (including possible u32 wrap) are INVALID_COUNTERS with no
+guessed correction. Nonpositive/nonfinite duration has no rate; actual observed
+zero over a positive window is measured zero. Ordinary service can still operate
+when measurement is unavailable, with the limitation visible in its own fields.
+The same socket is closed in finally even on final-read failure/interruption.
+
+### Native availability and scope
+
+Read-only availability checks found Windows and only docker-desktop in wsl --list
+--quiet; no running VirtualBoxVM/vmware-vmx or available course Ubuntu was found.
+Did not start that distribution, install/configure a VM, use Docker or run actual
+namespace traffic. Native two-target low-load measurement remains **UBUNTU
+VALIDATION PENDING**. No native PPS/duration/deviation is asserted in this log.
+
+ICMP packet semantics and h8 high/low distinct-connection attempts/s remain intact.
+No Task1 topology, Task2 policies, Task4 IDS/mitigation/default thresholds/windows/
+timeouts/priorities, monitoring rule_role classification, or Task5 four metrics/
+performance CSV schemas are changed. Protected-source/AST comparison verifies this.
+All276 original tests are retained without edits, weakened assertions or skips.
+
+### C-01 decision and documentation
+
+The user explicitly chose lowercase experiment.py for development, execution,
+imports and submission inventory. Physical inventory has exactly one such entry,
+no case-only duplicate. Both direct/package --help work, production import AST and
+actual documentation commands use lowercase. C-01 is **CLOSED internally**;
+original PDF p5/p6 case discrepancy and absence of teacher confirmation remain facts.
+Earlier audit/deferred-decision wording is historical, superseded only on this issue.
+
+Only T3-04 and S-02 RTM evidence/components/test references change; all94 IDs and
+original requirements/pages stay intact, other92 rows unchanged. T3-04/F-07/C-13
+control/independent-measurement code is IMPLEMENTED / LOCALLY TESTED, native rate
+validation pending. This is not whole-course verification or final submission approval.
+
+### Local tests and final checks
+
+New tests/test_tcp_packet_rate.py contains28 methods: byte-layout/length/MSS/API
+compatibility, target validation, independent message/data/total counts, PPS and
+signed deviation, true zero/invalid time/counter reset or wrap, two target cadences,
+schedule/slow-response/early-stop windows, payload framing, initial/final measurement
+failure, response failure, interrupt/socket cleanup, unchanged ICMP/high-rate modes,
+JSON compatibility, lowercase file/import/command/direct-package entry consistency.
+All numeric rates here are clearly labeled memory fixtures; no synthetic coursework
+CSV, graphs or runtime result files were created. Existing IDS/orchestration/metrics
+tests remain part of the full suite. Interim full suites passed301 then304 methods.
+
+Final local results on2026-11-24, Windows, existing bundled Python3.12.14 with
+command-only PATH/UTF-8 and no installation:
+
+- python -m compileall -q Codes tests: PASS.
+- python -m unittest discover -s tests -v: **304 tests / 3.137s / OK**.
+  All276 original test methods/files remain unchanged;28 new methods added.
+- python Codes/experiment.py --help and python -m Codes.experiment --help: PASS.
+- Python3.8 syntax parsing, lowercase inventory/import/command checks: PASS.
+- All94 RTM IDs/original requirements/pages retained; only T3-04/S-02 evidence
+  rows changed; other92 rows unchanged. Every named RTM test resolves: PASS.
+- Protected business sources unchanged; config.py differs only in its docstring
+  and its executable AST is unchanged. Original validation sections A-P and
+  Phase6 audit prefix are unchanged; local Markdown paths/anchors resolve: PASS.
+- Original PDF SHA256 remains
+  D0D4A11F04DB0F58383AC24FF52AF58B3DC6B4262EDCCFADC7A4DB8B75D6C941;
+  Phase0 audit SHA256 remains
+  CE21B4481A6766D5188FB40737A83B4C55CA9A85F0958021E45C1C444A733747.
+- Scoped secret-pattern check: no match. Codes/results, Report and Video contain
+  only their existing .gitkeep placeholders; no experiment data was generated.
+- Pre-commit HEAD/origin/main/remote main all equal3e5ce495; repository remains
+  private. One scoped commit and non-force push are authorized; final SHA equality
+  and clean working tree will be verified after push and reported in the handoff.
+
+Temporary read-only scope checker and generated Python caches are removed before
+staging. Full diff and git diff --check are checked before committing. Native
+two-rate validation stays **UBUNTU VALIDATION PENDING**. **STOP** after Git sync;
+no next phase, Report/Video/ZIP, full Task1-5 acceptance or five-run experiment.

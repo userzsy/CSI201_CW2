@@ -3,12 +3,14 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 6 final local code audit/freeze**, explicitly
-approved on 2026-11-23. Correct demonstrated local defects and inadequate comments,
-audit all94 RTM mappings, preserve prior evidence and document remaining native work.
-The current instruction authorizes the Phase 6 commit and push to origin/main
-after successful local checks. Stop afterward. Ubuntu setup, real experiments,
-Docker images, final report/video/ZIP production remain outside this authorization.
+Current authorized scope: **Targeted T3-04 TCP packet-rate compliance and canonical
+experiment.py naming fix**, explicitly approved on2026-11-24, baseline3e5ce495.
+Only related code/tests/docs plus one independent commit/push are authorized.
+Keep all276 existing tests/assertions and historical Phase0-6 records. Do not
+change topology/policy/IDS/mitigation/Task5 metrics or the rule_role cookie issue.
+Use existing capabilities only; no setup/install/Windows network changes. The
+provided course VM is unavailable here, so native rate validation remains pending.
+Stop after synchronization; no complete acceptance/five-run experiment/report/video/ZIP.
 Never infer approval for the next phase from completion of the current one.
 
 The authoritative coursework source is `docs/reference/Coursework_II.pdf` (11 pages).
@@ -79,9 +81,10 @@ that merely repeat assignments. This rule applies to every later phase as well.
 Task 1 baseline all-host `pingall` uses the permitted laboratory learning switch;
 Task 2 replaces it with the team's controller and intentionally blocks h6 to h7.
 Do not claim policy-enabled `pingall` must show universal connectivity.
-Keep `experiment.py` canonical: Task 5 p.5 uses this spelling, while the submission
-list p.6 says `Experiment.py`. Never create case-only duplicate files. Resolve the
-submission spelling with the teaching team before packaging for Linux.
+Use lowercase `experiment.py` for development, imports, commands and submission
+inventory: the user explicitly closed this internal naming decision on2026-11-24.
+The PDF p.5/p.6 experiment.py/Experiment.py discrepancy and historical audits remain
+unchanged; no teaching-team confirmation is claimed. Never create case-only duplicates.
 
 Five independent performance runs and all four metric averages are mandatory;
 standard deviation is optional (p.5). Do not use placeholders as measurements.

@@ -1,10 +1,25 @@
 # Implementation plan and requirements traceability
 
-Current authorized scope is **Phase 6 final local audit and code freeze**.
-Phases1-5 local implementations are audited below; real Ubuntu/OpenFlow/IDS and
-five-run evaluation remain pending. The current request authorizes bounded defect/
-comment fixes, this audit, exact Phase6 commit and non-force push. Stop afterward;
-no environment setup, report/video/ZIP or speculative features.
+Current authorized scope: **Targeted T3-04 TCP packet-rate control/measurement and
+canonical experiment.py naming**, user2026-11-24, baseline3e5ce495. One scoped
+commit/push is authorized, then stop. No other task business changes, rule_role
+fix, environment setup or complete experiments. Phase0-6 sections below remain
+historical baselines; the targeted correction updates only the two named issues.
+
+## Targeted correction - 2026-11-24
+
+T3-04/F-07/C-13: normal TCP retains its persistent socket/service but now uses
+MSS-bounded frame cadence and independent Linux TCP_INFO data/total segment
+deltas over actual monotonic duration. Requested target, acknowledged message
+rate, observed data/total rates, signed deviation and unavailable/invalid states
+are distinct. Code and local tests are implemented; native two-rate validation
+is UBUNTU VALIDATION PENDING. No target or message count becomes a substitute
+measurement. ICMP/connection-attempt rate semantics and Task4/5 metrics stay intact.
+
+C-01: CLOSED internally by explicit user decision. Development, actual commands,
+imports and submission inventory use lowercase experiment.py only. The p5/p6 PDF
+discrepancy is preserved; no teaching-team confirmation is claimed. Earlier
+requests to defer the internal filename choice are historical, not current gates.
 
 ## Source, requirement classes, and evidence
 
@@ -228,7 +243,7 @@ always means a future real test, not a completed action.
 | T3-01 | traffic_generator.py and monitoring.py | p.3 Task 3 opening | traffic_generator.py; monitoring.py | Traffic/server/monitoring APIs and dependency boundaries locally tested; native execution pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_traffic_generator.TrafficTests.test_pure_modules_import_without_ryu_or_mininet |
 | T3-02 | ICMP traffic between selected hosts | p.3 generator item 1 | traffic_generator.py / run_icmp | Host argv/rate/duration/count and actual ping-summary parsing unit checked; real selected-host ICMP pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_traffic_generator.TrafficTests.test_icmp_argv_rate_duration_count |
 | T3-03 | TCP between clients and h7 | p.3 generator item 2 | traffic_generator.py / run_tcp; tcp_server.py | Persistent TCP framing/lifecycle and concurrent server tests passed using fakes; actual client-h7 TCP pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_traffic_generator.TrafficTests.test_normal_tcp_one_persistent_connection_and_pacing;test_tcp_server.ServerTests.test_payload_framing_and_response |
-| T3-04 | Configurable packet transmission rate, duration, destination host, TCP destination port | p.3 generator item 3 | traffic_generator.py / validate_parameters, _icmp_worker, _tcp_worker | PARTIAL rate contract: ICMP pps and normal TCP requested messages/s validated; actual wire packet rate not guaranteed; F-07 remains open | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_traffic_generator.TrafficTests.test_argument_validation_before_process;test_traffic_generator.TrafficTests.test_pacing_clock_crossing_due_never_requests_negative_sleep |
+| T3-04 | Configurable packet transmission rate, duration, destination host, TCP destination port | p.3 generator item 3 | traffic_generator.py / _tcp_worker, _parse_tcp_info, _read_tcp_info, _tcp_rate_summary, validate_parameters | Target data-segment cadence with MSS/newline bounds and independent TCP_INFO deltas/duration/deviation implemented; unavailable/invalid not zero-filled; F-07 code corrected, native two-rate validation pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_traffic_generator.TrafficTests.test_argument_validation_before_process;test_traffic_generator.TrafficTests.test_pacing_clock_crossing_due_never_requests_negative_sleep;test_tcp_packet_rate.TCPPacketWorkerTests.test_two_targets_change_actual_segment_pacing_and_measured_rate;test_tcp_packet_rate.TCPInfoTests.test_segment_rate_message_rate_total_and_deviation_are_distinct |
 | T3-05 | Controlled high-rate TCP h8 to h7 | p.3 generator item 4 | traffic_generator.py / run_high_rate_tcp | Distinct source ports, finite budget, controlled attempts and failure cleanup locally tested; real h8-h7 rate pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_traffic_generator.TrafficTests.test_high_rate_distinct_ports_and_per_connection_results |
 | T3-06 | Periodic OpenFlow flow stats from all switches | p.3 monitoring item 1 | controller.py / _monitor_loop, _request_statistics; monitoring.py / Monitor | Single scheduler, s1-s3 roster, XID/multipart/deadline/disconnect tests passed; actual flow replies pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_monitoring.ControllerMonitoringTests.test_one_poll_sends_both_requests_with_registered_xids |
 | T3-07 | Relevant port statistics | p.3 monitoring item 2 | controller.py / port_stats_reply_handler; monitoring.py / Monitor._ports | Port field parsing, errors/drops, required host-port roster and reset-aware deltas tested; real port replies pending | IMPLEMENTED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_monitoring.MonitoringTests.test_port_multipart_keeps_dpid_and_kind_separate |
@@ -286,7 +301,7 @@ always means a future real test, not a completed action.
 | ID | Original requirement | PDF page / section | Implementation / component | Validation evidence / remaining work | Implementation | Validation | Audited local test / manual evidence boundary |
 |---|---|---|---|---|---|---|---|
 | S-01 | Team leader submits soft copy via Learning Mall by 10 Dec 2026 23:59 | p.1 submission header; p.8 late policy | Final handoff / submission checklist | Team checks portal deadline and upload; no submission now | PLANNED | PLANNED | Leader/portal/deadline confirmation and actual upload pending; no code test applies |
-| S-02 | Python 3; all five required programs included | p.6 Codes items 1-5 | Codes/topology.py, controller.py, traffic_generator.py, monitoring.py, experiment.py | Actual runnable package inventory in Ubuntu; C-01 case discrepancy | PLANNED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | Five canonical files/Python3 compile checked; Ubuntu execution and p5/p6 case clarification pending |
+| S-02 | Python 3; all five required programs included | p.6 Codes items 1-5 | Codes/topology.py, controller.py, traffic_generator.py, monitoring.py, experiment.py | Canonical lowercase experiment.py internally settled by user2026-11-24; five files/Python3 locally checked, actual course-VM execution pending; PDF case difference preserved | PLANNED | LOCALLY TESTED / UBUNTU VALIDATION PENDING | test_tcp_packet_rate.CanonicalEntryTests.test_one_lowercase_file_and_both_actual_entrypoints; no teaching-team confirmation claimed; native execution pending |
 | S-03 | Additional Python files permitted but clearly described in report | p.6 Codes closing | Auxiliary modules; report / Implementation | Every additional submitted file accounted for | PLANNED | PLANNED | All six auxiliary files inventoried in README/audit; final report descriptions pending |
 | S-04 | Students explain operation of all submitted code | p.6 NOTE | Team review / demo preparation | Each member reviews and explains actual implementation | PLANNED | PLANNED | Student explanation cannot be certified by code tests; all-member review/demo pending |
 | S-05 | Cover lists every full name and ID; pinyin for Chinese students, passport name for international students | p.6 Project Report | Report/Report_Coursework_II.pdf / cover | Actual team information check | PLANNED | PLANNED | Report cover/team names/IDs absent; manual review pending |
@@ -367,5 +382,6 @@ explicitly saying a maximum. Plan six body pages including required final sectio
 ask the teaching team if references may be excluded rather than assuming that.
 No separate reference-page allowance is stated. The exact ZIP video filename,
 switch port numbers, run lengths and software versions are also unspecified.
-Preserve the p.6/p.5 filename discrepancy until formally clarified; do not silently
-rename the canonical module. No critical source requirement was substituted.
+Preserve the p.6/p.5 source discrepancy. The user has now settled the internal
+choice as lowercase experiment.py; no teacher confirmation is asserted. No critical
+source requirement was silently substituted.

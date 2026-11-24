@@ -14,7 +14,8 @@ load it using test-only API/parsed-header stubs. Task 3 traffic/server/monitorin
 uses the standard library and namespace adapters. Task 4 adds pure flow tracking,
 confirmed-generation IDS and scoped automatic mitigation. Task 5 now coordinates
 owned processes, policy-aware functional checks and five independent performance
-runs. All 276 local tests pass; orchestration uses mocks and temporary directories.
+runs. Targeted T3-04 TCP_INFO measurement and pacing now have additional local
+regressions; real packet-rate verification remains pending. Tests use mocks/temp data.
 Not yet completed: actual Mininet deployment, Ryu runtime validation,
 OpenFlow integration, real IDS experiments and performance measurements. No real
 network functionality has passed native testing. Phase 6 is complete; stop before environment setup or final submission production.
@@ -84,8 +85,9 @@ coordination; `__init__.py` enables package organization. All additional
 submitted files must be described in the final report (p.6).
 
 Task 5 p.5 names `experiment.py`; the submission list p.6 names `Experiment.py`.
-This repository uses **`experiment.py` only**, as requested. Confirm the final
-submission spelling before Linux packaging; do not create a case-only duplicate.
+The user decided on2026-11-24 to use **`experiment.py` only** for development,
+commands, imports and submission inventory. C-01 is closed as an internal decision.
+The PDF discrepancy remains unchanged; no teaching-team confirmation is claimed.
 
 ## Project tree
 
@@ -113,6 +115,7 @@ CSI201_CW2/
 |   |-- test_policy.py
 |   |-- test_controller.py
 |   |-- test_traffic_generator.py
+|   |-- test_tcp_packet_rate.py
 |   |-- test_tcp_server.py
 |   |-- test_monitoring.py
 |   |-- test_flow_tracker.py
@@ -156,7 +159,7 @@ issues. See [architecture.md](docs/architecture.md) for design/risk decisions an
 and schemas. config/topology/policy/Task 2 controller contracts are implemented;
 Task 3-5 APIs are implemented as documented; real course-VM execution is pending.
 
-Windows checks use compileall and standard-library unittest. The current 276 tests
+Windows checks use compileall and standard-library unittest. The existing276 tests
 cover independently transcribed source values, invalid configuration, dependency
 injection, API arguments, inventory/failure cleanup, pure policies and controller
 matching/buffers/MAC/disconnection behavior, traffic/server lifecycle and monitoring.
@@ -242,10 +245,14 @@ mininet> h1 python3 Codes/traffic_generator.py --mode tcp --source 'h1' --destin
 mininet> h8 python3 Codes/traffic_generator.py --mode high-rate-tcp --source 'h8' --destination 'h7' --rate 50 --duration 10 --port 5001 --payload-size 128
 ```
 
-Rate units: ICMP packets/s; normal TCP requested application messages/s with a
-persistent connection and TCP_NODELAY; high-rate TCP connection attempts/s with
-one unique source port per attempt. TCP wire packet rate cannot be guaranteed
-from send-call pacing and must be measured in Ubuntu (F-07 remains pending).
+Rate units: ICMP packets/s; normal TCP **target data segments/s** with a persistent
+connection and TCP_NODELAY; high-rate TCP connection attempts/s with one unique
+source port per attempt. Normal TCP caps the effective payload at the observed
+send MSS minus the newline byte, retaining both requested/effective sizes. It
+schedules each send from the actual preceding send start, without catch-up bursts.
+Linux TCP_INFO snapshots independently measure transmitted data/total segment
+deltas and actual monotonic duration. Messages, data segments and total segments
+are separate; unsupported measurement stays unavailable, not a message-count fallback.
 Source ports 20000..60999 are used once per high-rate run, even on failure; planned
 attempts exceeding the pool fail validation. Actual result JSON distinguishes
 attempts, connected/failed connections, acknowledged messages and errors. Slow
@@ -446,12 +453,52 @@ UBUNTU NETWORK VALIDATION: **PENDING.**
 REAL PERFORMANCE EVALUATION: **PENDING.**
 FINAL REPORT AND VIDEO: **PENDING.**
 
-T3-04 remains partially satisfied: normal TCP pacing controls requested application
-messages/s, with achieved wire packet pps unverified and not guaranteed. The audit
-preserves this historical F-07 gap. No real OpenFlow/IDS/five-run result is VERIFIED.
+At the Phase6 baseline T3-04 lacked independent TCP packet-rate measurement. The
+targeted correction below supersedes that code gap; the audit itself is preserved.
+No real OpenFlow/IDS/five-run result is VERIFIED.
 The worker now records connect_attempted, so local socket/bind errors cannot pass
 as h8 blocking evidence. No report, video, submission ZIP or experimental data was
-created. The final filename-case question remains open. Stop after Phase6.
+created. C-01 is now internally closed by the user's lowercase decision.
+
+## Targeted T3-04 correction - 2026-11-24
+
+Local regression verification: all304 tests passed (276 unchanged existing tests
+plus28 new targeted tests). This is Windows unit evidence, not native packet-rate validation.
+
+Normal TCP keeps the existing service/protocol and rate argument. Target data
+segment pacing is paired with **Linux TCP_INFO** as the sole measurement method,
+requiring a returned prefix of at least160 bytes (Linux v4.6+ UAPI fields). It reads
+send MSS, data_segs_out and segs_out from the same connected socket before data
+starts and before close. No raw observer, extra connection, new package or network
+setting is used. The per-worker JSON now records:
+
+- target_packet_rate_pps, application_message_count/application_message_rate_per_s;
+- observed_tcp_data_segments/data_rate_pps and observed_tcp_total_segments/total_rate_pps;
+- measurement_duration_s, rate_deviation_percent, method/status/error/control status;
+- send MSS, requested/effective payload sizes and raw start/end counters/times.
+
+Data rate is counter delta / actual elapsed seconds; signed deviation is
+(observed-target)/target*100. BELOW_TARGET/ABOVE_TARGET/AT_TARGET describe that
+comparison without inventing an official tolerance. Short/unsupported TCP_INFO,
+counter regression or invalid duration produces an explicit unavailable/invalid
+status and null rates. Application responses can still succeed independently.
+
+These are **kernel-accounted outgoing TCP segments**, including data retransmits,
+not physical NIC packet capture or remote delivery proof. The total delta also
+includes non-data control segments within the window, excluding the prior
+handshake and later FIN/close. Offloading, loss, congestion and response delay can
+change observed rate; differences remain visible. MSS bounds make one-frame-per-slot
+a useful control policy but never a fabricated one-message/one-packet measurement.
+
+Limited future course-VM validation may use the existing h7 server and source
+namespace commands above with two normal-TCP targets, for example rate2 and rate4.
+Inspect the actual returned counters/duration/deviation and responses. **No such
+native run occurred here**: only docker-desktop WSL was listed, not a course Ubuntu
+VM. T3-04/F-07/C-13 code and local checks are implemented; Ubuntu rate validation
+is pending. Task4 connection rates/IDS and Task5 four metrics/CSV schemas are unchanged.
+Details and final local test counts are in
+[the targeted validation record](docs/local-validation-log.md#q-targeted-tcp-packet-rate-and-canonical-entry-fix).
+Stop after the single targeted commit/push; no later phase starts automatically.
 
 ## Final submission, separate from the development repository
 
