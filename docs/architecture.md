@@ -2,7 +2,9 @@
 
 Phases 1-4 implement network/topology, policy/Ryu app, traffic/server/monitoring
 and IDS/mitigation; Phase 5 implements system orchestration and performance
-calculation with mock-only local validation. All real Ubuntu network validation is pending. The original
+calculation with local unit validation. Phase 8 additionally validated limited native
+startup/forwarding/statistics/TCP lifecycle on Ubuntu; full coursework and
+performance validation remain pending. See [Phase 8](phase8-ubuntu-native-validation.md). The original
 [PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
 coursework requirement; **B** denotes a proposed engineering decision; **C** denotes
 an unresolved issue. Page references use physical/printed PDF pages, 1-11.

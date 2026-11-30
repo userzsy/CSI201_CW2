@@ -3,14 +3,17 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Targeted T3-04 TCP packet-rate compliance and canonical
-experiment.py naming fix**, explicitly approved on2026-11-24, baseline3e5ce495.
-Only related code/tests/docs plus one independent commit/push are authorized.
-Keep all276 existing tests/assertions and historical Phase0-6 records. Do not
-change topology/policy/IDS/mitigation/Task5 metrics or the rule_role cookie issue.
-Use existing capabilities only; no setup/install/Windows network changes. The
-provided course VM is unavailable here, so native rate validation remains pending.
-Stop after synchronization; no complete acceptance/five-run experiment/report/video/ZIP.
+Current authorized scope: **Phase 8 Ubuntu native validation**, approved by the
+user on2026-11-30, baseline a5bd569707031bcf16cc899f04a89d97649ff773.
+Deploy to the existing CSI201_CW2_Ubuntu, preserve all304 tests/assertions, run
+ordinary tests as can201 and limited real project network operations with sudo.
+Only reproduced compatibility defects, regressions and related docs/RTM may change;
+commit/push and an additional Phase8_Validated snapshot are explicitly authorized.
+Preserve the two existing snapshots and historical Phase0-6 records. No installs,
+upgrades, replacement environment, broad refactor, rule_role fix, full coursework
+experiments or Phase9 work. Later historical setup/commit boundaries below are
+superseded only within this approval. See docs/phase8-ubuntu-native-validation.md.
+Stop after Phase8 synchronization and handoff; report/video/ZIP remain pending.
 Never infer approval for the next phase from completion of the current one.
 
 The authoritative coursework source is `docs/reference/Coursework_II.pdf` (11 pages).

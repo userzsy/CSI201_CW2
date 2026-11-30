@@ -982,3 +982,25 @@ Temporary read-only scope checker and generated Python caches are removed before
 staging. Full diff and git diff --check are checked before committing. Native
 two-rate validation stays **UBUNTU VALIDATION PENDING**. **STOP** after Git sync;
 no next phase, Report/Video/ZIP, full Task1-5 acceptance or five-run experiment.
+
+## R. Phase 8 Ubuntu native validation - 2026-11-30
+
+本次授权覆盖既有工作VM的原生兼容性验证、最小修正、文档/RTM及Git同步，
+不覆盖Phase9。完整结果见[Phase8报告](phase8-ubuntu-native-validation.md)。
+原始a5bd569归档37文件/23Python文件在Ubuntu逐字节SHA256全部一致。
+重启共享自动挂载/双向传输通过，普通用户运行compileall及全部304项测试。
+初始Ubuntu303通过/1失败，0.970s；根因是Python3.8 uuid标准库的uname探测
+触发测试Popen守卫。再次定向复现后，仅预载标准库并增加守卫仍生效的断言；
+原304项/原断言全部保留，无Skip。Ubuntu候选304/1.813s，Windows基线
+304/3.868s、修正后304/3.953s均OK，compileall通过。新增测试方法0。
+
+两次有限真实项目start_system启动成功：项目拓扑8Host/3Switch/10links、
+实际Controller/OF1.3/table-miss/转发/Flow-Port统计/h7服务/TCP worker通过；
+候选正常TCP6消息，TCP_INFO数据段delta6、总段delta12，MSS1448。
+普通用户真实loopback232字节TCP_INFO解析及delta/服务清理通过。正常资源
+清理与真实start后故障注入的原异常保留/清理均通过，无全局清理。工作VM
+既有断开s1配置先取证后恢复。没有生产代码修改或安装/升级软件。
+
+全部原始输出位于D:\VirtualBox\CSI201_CW2_EnvValidation\20261130\Phase8-20261130-2200，
+最终提交归档/部署校验与快照信息在同目录单独记录。代码技术兼容性PASS，
+课程完整功能、多档TCP速率、IDS、五轮性能、报告/视频/ZIP仍PENDING。

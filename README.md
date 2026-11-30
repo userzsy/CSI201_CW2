@@ -2,10 +2,12 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phases 1-5 implemented; Phase 6 final local audit/code freeze completed.
-Ubuntu network validation and real performance evaluation remain pending.**
+**CURRENT STATUS: Phase 8 native compatibility validation passed on the course Ubuntu VM.
+Full coursework functional validation and performance evaluation remain pending for Phase 9.**
 
-**CURRENT ENVIRONMENT: Windows local development only.**
+**CURRENT ENVIRONMENTS: Windows Python 3.12.14 and Ubuntu Python 3.8.10.**
+See [Phase 8 validation](docs/phase8-ubuntu-native-validation.md) for the exact scope,
+raw-evidence locations, test-fixture correction and remaining coursework limits.
 
 config.py/topology.py implement Task 1; policy.py/controller.py implement Task 2
 IPv4 policies and the Ryu OpenFlow 1.3 learning switch. Config, topology and policy
@@ -16,9 +18,11 @@ confirmed-generation IDS and scoped automatic mitigation. Task 5 now coordinates
 owned processes, policy-aware functional checks and five independent performance
 runs. Targeted T3-04 TCP_INFO measurement and pacing now have additional local
 regressions; real packet-rate verification remains pending. Tests use mocks/temp data.
-Not yet completed: actual Mininet deployment, Ryu runtime validation,
-OpenFlow integration, real IDS experiments and performance measurements. No real
-network functionality has passed native testing. Phase 6 is complete; stop before environment setup or final submission production.
+Phase 8 has now validated actual project Mininet startup, the team Ryu controller,
+OpenFlow 1.3 forwarding/statistics, h7 TCP lifecycle and real TCP_INFO parsing.
+The 304-test suite passes in both environments. Full policy, IDS, multi-target TCP
+rate and five-run performance experiments remain pending. Stop after Phase 8;
+no final submission production or Phase 9 experiment is authorized by completion.
 
 ## Purpose and authoritative specification
 

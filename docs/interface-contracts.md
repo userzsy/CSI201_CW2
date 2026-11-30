@@ -3,7 +3,9 @@
 **Phase 1-4 contracts:** network/topology, policy/controller, traffic/server/monitoring
 and Task 4 tracker/IDS/mitigation below are implemented under phase-specific approvals.
 Phase 5 integration/performance interfaces are implemented and locally tested.
-Real Ubuntu validation remains pending. Formats are **B - engineering
+Phase 8 validated these runtime boundaries in limited real Ubuntu startup tests;
+full coursework/IDS/performance validation remains pending. See
+[Phase 8](phase8-ubuntu-native-validation.md). Formats are **B - engineering
 decisions**, except explicitly identified coursework fields/semantics. Authoritative source:
 [Coursework_II.pdf](reference/Coursework_II.pdf), especially pp.1-5.
 

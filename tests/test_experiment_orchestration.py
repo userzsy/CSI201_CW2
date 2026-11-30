@@ -447,9 +447,11 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(help_exit.exception.code,0)
 
     def test_pure_import_has_no_process_or_framework_side_effect(self) -> None:
-        """干净子进程禁止Ryu/Mininet导入和Popen；import experiment仍成功。"""
+        """T5-01：预载标准库后禁止框架/Popen，兼容Python3.8的uuid平台探测。"""
         code = """
-import builtins,subprocess
+# Python3.8 uuid会借platform执行uname -p；先完成标准库探测，再隔离项目导入。
+# 不放行任何被测项目的Popen，也不把标准库探测误判为启动Ryu/Mininet。
+import builtins,subprocess,uuid
 original=builtins.__import__
 def guard(name: str, *args: object, **kwargs: object) -> object:
     '''子进程导入守卫：只允许纯模块/标准库；网络框架导入抛AssertionError。'''
@@ -462,6 +464,12 @@ def forbidden(*args: object, **kwargs: object) -> None:
     raise AssertionError('import spawned a process')
 subprocess.Popen=forbidden
 import Codes.experiment, Codes.runtime
+try:
+    subprocess.Popen(['must-not-launch'])
+except AssertionError as error:
+    assert str(error)=='import spawned a process'
+else:
+    raise AssertionError('project process guard was disabled')
 """
         result = subprocess.run([sys.executable,'-B','-c',code],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
