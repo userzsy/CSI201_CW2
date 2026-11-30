@@ -3,8 +3,10 @@
 Phases 1-4 implement network/topology, policy/Ryu app, traffic/server/monitoring
 and IDS/mitigation; Phase 5 implements system orchestration and performance
 calculation with local unit validation. Phase 8 additionally validated limited native
-startup/forwarding/statistics/TCP lifecycle on Ubuntu; full coursework and
-performance validation remain pending. See [Phase 8](phase8-ubuntu-native-validation.md). The original
+startup/forwarding/statistics/TCP lifecycle on Ubuntu. Phase9 now validates Task1-4
+core native functionality, with measured rate/capture limitations; Task5 performance
+and final deliverables remain pending. See [Phase9](phase9-functional-validation.md)
+and the historical [Phase8](phase8-ubuntu-native-validation.md). The original
 [PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
 coursework requirement; **B** denotes a proposed engineering decision; **C** denotes
 an unresolved issue. Page references use physical/printed PDF pages, 1-11.
@@ -435,7 +437,7 @@ and threshold in the final report. No live defaults are implemented in Phase 0.
 | C-10 event coordination | Engineering risk for Packet_In plus stats | Phase 3 implements one hub scheduler, request correlation/deadlines and single CSV writer; no duplicate event owner; native timing pending |
 | C-11 active-flow metric sampling | p.5 excludes table-miss but gives no sampling instant or aggregate | Phase 5 request selects peak complete network sum, supplementary mean and full series; native sampling validation pending |
 | C-12 traffic-volume graph | p.4 does not specify byte/packet, delta/cumulative, or network scope | Phase 3 uses reset-aware host-ingress RX deltas, separate switch Mbps series and explicit gaps; preserves raw flow/port counters |
-| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Defaults unchanged; normal TCP target data-segment cadence plus independent TCP_INFO counter deltas/MSS/actual duration/deviation implemented; native rate validation pending |
+| C-13 parameter values / packet rate | pp.3-5 configurable, values undefined | Defaults unchanged; normal TCP target/data measurement validated in Phase9 at10/25/50pps, three connections each; observed averages9.474/23.454/44.575pps and signed deviations retained; no exact/physical-NIC rate guarantee |
 | C-14 mitigation timing accuracy | p.5 effective installation; no clock/probe method | Phase 5 request selects runner-launch ns and correlated Barrier Reply ns; separate actual functional probes; validate clock/dispatch/Barrier behavior in Ubuntu |
 | C-15 permitted VM packages / launch mode | p.8 supplied VM, no versions/API/plotting choice supplied | Inventory course VM later; no installs or environment changes now; check package vs ryu-manager import paths |
 | C-16 /16 group labels | Fig.1 groups share 10.0.0.0/16; Table 1 all /16 | Preserve addresses and topology; do not infer routed or VLAN segmentation |

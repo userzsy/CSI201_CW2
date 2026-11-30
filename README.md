@@ -2,12 +2,13 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 8 native compatibility validation passed on the course Ubuntu VM.
-Full coursework functional validation and performance evaluation remain pending for Phase 9.**
+**CURRENT STATUS: Phase 9 Task1-4 core native functional verification completed,
+with documented rate/capture limitations. Task5 five-run evaluation remains pending.**
 
 **CURRENT ENVIRONMENTS: Windows Python 3.12.14 and Ubuntu Python 3.8.10.**
-See [Phase 8 validation](docs/phase8-ubuntu-native-validation.md) for the exact scope,
-raw-evidence locations, test-fixture correction and remaining coursework limits.
+See [Phase9 functional validation](docs/phase9-functional-validation.md) for actual
+evidence, the ICMP count fix, rate results and limitations. The earlier
+[Phase8 record](docs/phase8-ubuntu-native-validation.md) remains historical evidence.
 
 config.py/topology.py implement Task 1; policy.py/controller.py implement Task 2
 IPv4 policies and the Ryu OpenFlow 1.3 learning switch. Config, topology and policy
@@ -17,12 +18,14 @@ uses the standard library and namespace adapters. Task 4 adds pure flow tracking
 confirmed-generation IDS and scoped automatic mitigation. Task 5 now coordinates
 owned processes, policy-aware functional checks and five independent performance
 runs. Targeted T3-04 TCP_INFO measurement and pacing now have additional local
-regressions; real packet-rate verification remains pending. Tests use mocks/temp data.
+regressions; Phase9 adds native logical-segment measurements. Unit tests use mocks/temp data.
 Phase 8 has now validated actual project Mininet startup, the team Ryu controller,
 OpenFlow 1.3 forwarding/statistics, h7 TCP lifecycle and real TCP_INFO parsing.
-The 304-test suite passes in both environments. Full policy, IDS, multi-target TCP
-rate and five-run performance experiments remain pending. Stop after Phase 8;
-no final submission production or Phase 9 experiment is authorized by completion.
+Phase9 now verifies full Task1 topology/pingall, Task2 policy/idle5, Task3 genuine
+traffic/CSV/graphs and three TCP target rates, and Task4 detection/blocking/legitimate
+continuity/recovery. All304 original tests plus one new regression pass in both
+systems. Task5 five-run evaluation and final report/video/ZIP remain pending.
+Stop after Phase9; Phase10 requires separate user authorization.
 
 ## Purpose and authoritative specification
 

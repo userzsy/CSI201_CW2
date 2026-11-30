@@ -113,16 +113,30 @@ class TrafficTests(unittest.TestCase):
                 self.validate(mode="high-rate-tcp", **values)
 
     def test_icmp_argv_rate_duration_count(self) -> None:
-        """Linux ping 用参数列表、配置源 IP、间隔/期限/计数，不拼接 shell。"""
+        """Linux ping用参数列表、源IP/间隔/计数；时长由父进程限制，不拼接shell。"""
         process = Mock(returncode=0)
         process.communicate.return_value = ("4 packets transmitted, 3 received, 25% packet loss", "")
         process.poll.return_value = 0
         with patch.object(traffic.subprocess, "Popen", return_value=process) as popen:
             result = traffic._icmp_worker(self.options(mode="icmp", count=10))
         argv = popen.call_args.args[0]
-        self.assertEqual(argv, ["ping", "-n", "-I", "10.0.1.11", "-i", "0.5", "-c", "4", "-w", "2", "10.0.3.40"])
+        self.assertEqual(argv, ["ping", "-n", "-I", "10.0.1.11", "-i", "0.5", "-c", "4", "10.0.3.40"])
         self.assertFalse(popen.call_args.kwargs["shell"])
         self.assertEqual((result.attempts, result.packets_received, result.successful_connections), (4, 3, 0))
+
+    def test_icmp_count_cap_does_not_enable_ping_reply_deadline(self) -> None:
+        """P9-01/T3-02：无回复时-c仍须限制发送数，父进程独立限制duration。"""
+        process = Mock(returncode=1)
+        process.communicate.return_value = ("3 packets transmitted, 0 received, 100% packet loss", "")
+        process.poll.return_value = 1
+        with patch.object(traffic.subprocess, "Popen", return_value=process) as popen:
+            result = traffic._icmp_worker(self.options(mode="icmp", rate=5, duration=2, count=3))
+        argv = popen.call_args.args[0]
+        self.assertNotIn("-w", argv)
+        self.assertEqual(argv[argv.index("-c")+1], "3")
+        process.communicate.assert_called_once_with(timeout=2)
+        self.assertEqual((result.attempts, result.packets_received), (3, 0))
+        self.assertEqual(result.errors, [])
 
     def test_icmp_duration_interrupt_and_actual_summary(self) -> None:
         """到期对 ping 发 SIGINT 后解析实际统计，不把计划发送量当实际发送数。"""

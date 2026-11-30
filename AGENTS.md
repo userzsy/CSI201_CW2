@@ -3,17 +3,16 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 8 Ubuntu native validation**, approved by the
-user on2026-11-30, baseline a5bd569707031bcf16cc899f04a89d97649ff773.
-Deploy to the existing CSI201_CW2_Ubuntu, preserve all304 tests/assertions, run
-ordinary tests as can201 and limited real project network operations with sudo.
-Only reproduced compatibility defects, regressions and related docs/RTM may change;
-commit/push and an additional Phase8_Validated snapshot are explicitly authorized.
-Preserve the two existing snapshots and historical Phase0-6 records. No installs,
-upgrades, replacement environment, broad refactor, rule_role fix, full coursework
-experiments or Phase9 work. Later historical setup/commit boundaries below are
-superseded only within this approval. See docs/phase8-ubuntu-native-validation.md.
-Stop after Phase8 synchronization and handoff; report/video/ZIP remain pending.
+Current authorized scope: **Phase 9 native functional verification of Tasks 1-4**,
+approved2026-11-30, baseline b03165e953c896c17fec61045e1f22eb46b1b93e.
+Use only CSI201_CW2_Ubuntu; preserve all304 original test methods/assertions.
+Real internal Mininet experiments, evidence, reproduced defect fixes/regressions,
+necessary docs/RTM, commit/push and a new Phase9_Validated snapshot are authorized.
+No installs/upgrades, original VM/OVA/snapshot modification, broad refactor,
+course topology/policy changes, Task5 five-run evaluation or report/video/ZIP.
+Keep unrelated known issues scoped; stop after Phase9 handoff. See
+[Phase9 report](docs/phase9-functional-validation.md). Historical boundaries below
+are superseded only within this explicit approval; never infer Phase10 approval.
 Never infer approval for the next phase from completion of the current one.
 
 The authoritative coursework source is `docs/reference/Coursework_II.pdf` (11 pages).

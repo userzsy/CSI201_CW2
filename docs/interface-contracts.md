@@ -4,8 +4,11 @@
 and Task 4 tracker/IDS/mitigation below are implemented under phase-specific approvals.
 Phase 5 integration/performance interfaces are implemented and locally tested.
 Phase 8 validated these runtime boundaries in limited real Ubuntu startup tests;
-full coursework/IDS/performance validation remains pending. See
-[Phase 8](phase8-ubuntu-native-validation.md). Formats are **B - engineering
+Phase9 subsequently validated Task1-4 core native behavior. Task5 performance and
+final deliverables remain pending. See [Phase9](phase9-functional-validation.md)
+and [Phase8](phase8-ubuntu-native-validation.md). ICMP uses -c for request count;
+the parent duration timeout bounds execution, avoiding the course ping's combined
+-c/-w reply-count behavior under loss (P9-01). Formats are **B - engineering
 decisions**, except explicitly identified coursework fields/semantics. Authoritative source:
 [Coursework_II.pdf](reference/Coursework_II.pdf), especially pp.1-5.
 
@@ -332,7 +335,7 @@ equals one kernel segment. Linux counts segments via tcp_skb_pcount, including
 GSO logical segments and data retransmissions; counters are TCP-stack transmission
 accounting before lower-layer delivery, not packet capture proof. Response latency,
 congestion, retransmits, scheduling and MSS changes can cause target deviation.
-Native two-target low-load validation is still pending in the provided Ubuntu VM.
+Phase9 completed native three-target low-load validation; observed rates remain below targets, with exact deltas/durations/deviations retained in the Phase9 record.
 
 ## monitoring.py
 

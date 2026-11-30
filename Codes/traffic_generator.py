@@ -490,8 +490,10 @@ def _icmp_worker(options: Any) -> TrafficResult:
     """在已经验证的 namespace 内运行 Linux ping；只从真实汇总解析发送/接收数。"""
     result = TrafficResult("icmp", utc_now())
     count = min(options.count, math.ceil(options.rate * options.duration)) if options.count else math.ceil(options.rate * options.duration)
+    # P9-01/T3-02：课程VM的ping同时使用-c/-w时按回复数等待，丢包会超发。
+    # 仅-c限制ECHO_REQUEST数量；已有communicate(timeout=duration)负责实际时长上限。
     argv = ["ping", "-n", "-I", config.host_ip(options.source), "-i", str(1.0 / options.rate),
-            "-c", str(count), "-w", str(math.ceil(options.duration)), config.host_ip(options.destination)]
+            "-c", str(count), config.host_ip(options.destination)]
     process = subprocess.Popen(argv, shell=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, encoding="utf-8", env={**os.environ, "LC_ALL": "C"})
     try:

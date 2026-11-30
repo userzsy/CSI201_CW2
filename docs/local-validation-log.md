@@ -1004,3 +1004,31 @@ no next phase, Report/Video/ZIP, full Task1-5 acceptance or five-run experiment.
 全部原始输出位于D:\VirtualBox\CSI201_CW2_EnvValidation\20261130\Phase8-20261130-2200，
 最终提交归档/部署校验与快照信息在同目录单独记录。代码技术兼容性PASS，
 课程完整功能、多档TCP速率、IDS、五轮性能、报告/视频/ZIP仍PENDING。
+
+## S. Phase 9 native Task1-4 functional verification - 2026-11-30
+
+Baseline b03165e, clean main/remote. Existing Ubuntu only, no installation/upgrade.
+Full results and limits: [Phase9](phase9-functional-validation.md). Evidence root:
+D:\Campus\CSI201_CW2_Evidence\Phase9\20261130-222723.
+
+P9-01 first failed Task2 count3->10 under loss; two real-worker reproductions and
+-c/-w comparison retained. Removed only ping -w; parent duration timeout remains.
+New regression failed before/passed after; exact argv assertion updated, all304
+original methods retained. Windows305/3.976s; Ubuntu UID1000 305/0.931s; both OK,
+compileall PASS, no failures/errors/skips. All real core evidence uses candidate01.
+
+Task1 first pingall56/56, Task2 eight policy probes/DROP hit/idle5 expiry PASS.
+Task3 ICMP50/50, persistent TCP/nondefault5002, three real rate targets each3x10s,
+CSV/project SVGs PASS. Average observed logical data rates9.474/23.454/44.575pps;
+real deviations retained, no exact-target/physical-NIC claim. Last optional pcapture
+tail incomplete; raw data retained. Real2000-rule multipart test yielded two MORE
+plus final and complete2000 entries; isolated from coursework traffic graphs.
+Task4 low windows0.4/1.0/0.6<5, high41/5=8.2>5, actual DROP counter1->4 with
+concurrent h1 success, actual idle FlowRemoved/recovery PASS. Parameters unchanged.
+
+Source manifest38 files and native transfer103 files SHA256 PASS; owned processes,
+veth, namespace and test rules cleaned. No global cleanup; legacy s1 restored.
+94 RTM rows preserved;50 core functional/evidence rows NATIVE VERIFIED. Report-only
+T3-14/T4-16 and all Task5/performance/final-delivery conditions remain pending.
+PASS WITH LIMITATIONS; no automatic Phase10. Final commit/snapshot metadata is
+external to avoid self-reference; no large raw data or images committed to Git.
