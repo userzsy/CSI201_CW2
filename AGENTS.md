@@ -3,16 +3,18 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 9 native functional verification of Tasks 1-4**,
-approved2026-11-30, baseline b03165e953c896c17fec61045e1f22eb46b1b93e.
-Use only CSI201_CW2_Ubuntu; preserve all304 original test methods/assertions.
-Real internal Mininet experiments, evidence, reproduced defect fixes/regressions,
-necessary docs/RTM, commit/push and a new Phase9_Validated snapshot are authorized.
+Current authorized scope: **Phase 10 Task5 integration and five independent experiments**,
+approved2026-11-30, baseline9a8442338a91dfc37202b8ebe9c1f674d6b14600.
+Use only CSI201_CW2_Ubuntu; preserve all305 existing test methods/assertions.
+One native functional run, five independent performance runs, four metrics with
+means/sample standard deviations, independent recalculation, necessary docs/RTM,
+commit/push and a new Phase10_Validated snapshot are authorized. Keep production
+code and Phase9-validated settings unchanged unless a new integration/measurement
+defect is reproduced. Accept the recorded Phase9 rate/capture/rule_role limitations.
 No installs/upgrades, original VM/OVA/snapshot modification, broad refactor,
-course topology/policy changes, Task5 five-run evaluation or report/video/ZIP.
-Keep unrelated known issues scoped; stop after Phase9 handoff. See
-[Phase9 report](docs/phase9-functional-validation.md). Historical boundaries below
-are superseded only within this explicit approval; never infer Phase10 approval.
+course topology/policy changes, final report/video/ZIP or automatic Phase11.
+Stop after Phase10 handoff. See [Phase9 report](docs/phase9-functional-validation.md).
+Historical boundaries below are superseded only within this explicit approval.
 Never infer approval for the next phase from completion of the current one.
 
 The authoritative coursework source is `docs/reference/Coursework_II.pdf` (11 pages).

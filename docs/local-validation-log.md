@@ -1032,3 +1032,40 @@ veth, namespace and test rules cleaned. No global cleanup; legacy s1 restored.
 T3-14/T4-16 and all Task5/performance/final-delivery conditions remain pending.
 PASS WITH LIMITATIONS; no automatic Phase10. Final commit/snapshot metadata is
 external to avoid self-reference; no large raw data or images committed to Git.
+# Phase10 — native integration and five independent experiments — 2026-12-01
+
+Authorized2026-11-30, execution resumed after manual user tty3 login/sudo2026-12-01.
+Source9a8442338a91dfc37202b8ebe9c1f674d6b14600; production/test bytes unchanged.
+External evidence: D:\Campus\CSI201_CW2_Evidence\Phase10\20261130-230705.
+Full record: [Phase10 performance validation](phase10-performance-validation.md).
+
+Original experiment.py functional mode COMPLETE once, evaluation
+2c729f8f-2941-4d47-8d10-bf4dac61dba0. Real policies/MAC/OF1.3/CSV, low-no-alert,
+high10newflows/s>5, scoped DROP,2 blocked h8 attempts,20 legal h1 messages during
+active DROP, actual idle FlowRemoved and2 recovered h8 connections verified.
+Original performance mode COMPLETE, five fresh runs, evaluation
+40eb42e4-a6d2-43e0-94e3-c65b24d6e992. Distinct run/Ryu/server/host resources and
+post-run clean bridges/veth/namespaces checked. Every RTT run5/5,0% loss.
+
+Means: RTT3.70456ms, active peak106 entries, detection9425.723586ms, Barrier
+confirmation2.894278ms. Sample SD(n-1):1.6166454614416854ms,0 entries,
+22.54294711734194ms,0.5951825040498082ms. Independent raw ping/three-switch CSV/
+same-event ns/XID/cookie/actual OVS checks and Decimal recalculation all PASS.
+Six sets of project SVG charts and13 conventional PNG renders preserved externally.
+
+Windows3.12.14 compileall PASS; baseline305/3.570s and final305/3.879s, all OK.
+Ubuntu ordinary user3.8.10 compileall PASS,305/1.228s,0 failures/errors/skips.
+Final-commit Ubuntu deployment/regression is additionally recorded in external
+Regression_Tests/ubuntu-final.log and Environment/final-handoff.json.
+Two pre-network deployment checks failed (cache ownership, four omitted test-read
+Markdown files); both fixed in the external harness with original logs retained.
+No network/performance run failed; no PILOT or substitute measurement was included.
+
+OVS drift: current2.13.8 versus Phase9's2.13.5; dpkg records the change at07:32/07:57
+before deployment11:18. Cause/actor unproven. No install/upgrade/downgrade command
+was executed in this session; all six runs use2.13.8. Python/Mininet/Ryu retained.
+All94 RTM rows preserved; T5-01..13 NATIVE VERIFIED; T5-14 data/summary verified
+and T5-15 analysis prepared while final-report obligations remain pending.
+Owned resources cleaned, original disconnected legacy s1 restored; old snapshots
+preserved. Final Git/snapshot/shutdown metadata remains external to avoid commit
+self-reference. PASS WITH LIMITATIONS; stop at Phase10, no automatic Phase11.

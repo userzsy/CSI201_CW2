@@ -2,13 +2,16 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 9 Task1-4 core native functional verification completed,
-with documented rate/capture limitations. Task5 five-run evaluation remains pending.**
+**CURRENT STATUS: Phase 10 integrated native functionality and five independent
+Task5 performance runs passed, with documented measurement/environment limitations.**
 
 **CURRENT ENVIRONMENTS: Windows Python 3.12.14 and Ubuntu Python 3.8.10.**
 See [Phase9 functional validation](docs/phase9-functional-validation.md) for actual
 evidence, the ICMP count fix, rate results and limitations. The earlier
 [Phase8 record](docs/phase8-ubuntu-native-validation.md) remains historical evidence.
+See [Phase10 performance validation](docs/phase10-performance-validation.md) for
+the five actual runs, four metrics, sample standard deviations, independent raw-data
+audit and OVS2.13.8 environment drift. Source/test logic remains at the Phase9 baseline.
 
 config.py/topology.py implement Task 1; policy.py/controller.py implement Task 2
 IPv4 policies and the Ryu OpenFlow 1.3 learning switch. Config, topology and policy
@@ -24,8 +27,11 @@ OpenFlow 1.3 forwarding/statistics, h7 TCP lifecycle and real TCP_INFO parsing.
 Phase9 now verifies full Task1 topology/pingall, Task2 policy/idle5, Task3 genuine
 traffic/CSV/graphs and three TCP target rates, and Task4 detection/blocking/legitimate
 continuity/recovery. All304 original tests plus one new regression pass in both
-systems. Task5 five-run evaluation and final report/video/ZIP remain pending.
-Stop after Phase9; Phase10 requires separate user authorization.
+systems. Phase10 verifies the full original functional CLI and five fresh performance
+networks; each real RTT run succeeds5/5. Mean RTT3.70456ms, peak active entries106,
+detection9425.723586ms and Barrier confirmation2.894278ms. Required metrics and
+their means/sample SD were independently recalculated from original evidence.
+Final report/video/ZIP and Phase11 remain pending; stop after Phase10.
 
 ## Purpose and authoritative specification
 
@@ -142,21 +148,21 @@ CSI201_CW2/
 `-- Video/.gitkeep
 ```
 
-The local `.git/` metadata is not a submission artifact. There are no result CSVs,
-graphs, report PDF, or demonstration video yet. Generated results are ignored until
-reviewed deliberately; that does not remove the requirement to package genuine
-evidence needed to execute and assess the coursework.
+The local `.git/` metadata is not a submission artifact. Genuine Phase9/10 CSVs,
+graphs and raw logs are preserved in the external evidence directories linked by
+their validation reports. The final report PDF and demonstration video remain
+pending; genuine evidence needed for assessment must later be packaged deliberately.
 
 ## Development roadmap and validation
 
 | Phase | Scope | Approval boundary |
 |---|---|---|
 | 0 | Initialization, verified PDF, architecture, interfaces, RTM | Completed; historical audit preserved |
-| 1 | Task 1 configuration and Mininet topology | Locally completed; Ubuntu validation pending |
-| 2 | Task 2 Ryu learning and enterprise policies | Locally completed; Ubuntu validation pending |
-| 3 | Task 3 traffic generation and monitoring | Locally completed; Ubuntu validation pending |
-| 4 | Task 4 IDS, mitigation, recovery | Locally completed; Ubuntu validation pending |
-| 5 | Task 5 integration and five-run evaluation | Locally completed; real functional/five-run evidence pending |
+| 1 | Task 1 configuration and Mininet topology | Native verified in Phase9 |
+| 2 | Task 2 Ryu learning and enterprise policies | Native verified in Phase9 |
+| 3 | Task 3 traffic generation and monitoring | Native verified in Phase9 with documented rate/capture limits |
+| 4 | Task 4 IDS, mitigation, recovery | Native verified in Phase9 and integrated in Phase10 |
+| 5 | Task 5 integration and five-run evaluation | Native verified in Phase10; final report discussion pending |
 | 6 | Final local audit and code freeze | Completed with documented runtime/partial-requirement conditions |
 
 See [implementation-plan.md](docs/implementation-plan.md) for acceptance criteria,
@@ -164,7 +170,7 @@ the full requirements traceability matrix (RTM), submission rules, and unresolve
 issues. See [architecture.md](docs/architecture.md) for design/risk decisions and
 [interface-contracts.md](docs/interface-contracts.md) for public interfaces
 and schemas. config/topology/policy/Task 2 controller contracts are implemented;
-Task 3-5 APIs are implemented as documented; real course-VM execution is pending.
+Task 3-5 APIs are implemented as documented; Phase9/10 provide real course-VM evidence.
 
 Windows checks use compileall and standard-library unittest. The existing276 tests
 cover independently transcribed source values, invalid configuration, dependency
@@ -426,7 +432,7 @@ CLI options include `--startup-timeout 30`, `--monitoring-interval 5` (IDS windo
 `--poll-interval 2` (OpenFlow statistics), `--results-dir Codes/results`,
 `--high-rate 10`, `--low-rate 1`, `--traffic-duration 20`, `--normal-rate 10`,
 `--port 5001`, `--payload-size 128` and `--rtt-samples 5`. These are engineering
-defaults requiring native calibration. Output paths must stay under Codes/results.
+defaults validated for the Phase10 controlled workload. Output paths must stay under Codes/results.
 Import/help does not start resources. Failures report INCOMPLETE/nonzero exit;
 cleanup attempts traffic, server, monitoring ACK, Mininet, Ryu and logs in order,
 retaining the original error alongside any cleanup errors. Ryu receives SIGINT,
@@ -434,16 +440,10 @@ then terminate/kill only after timeouts. No global service or process cleanup ru
 
 Exact schemas are in [interface-contracts.md](docs/interface-contracts.md), and
 fresh local evidence is in [Phase 5 validation](docs/local-validation-log.md#o-phase-5-local-validation).
-No real functional demonstration or five-run performance evaluation is claimed.
-
-Future approved Ubuntu validation must use the course VM. First inventory its
-Python/Ryu/Mininet/OVS and plotting tools without installing packages. Then capture
-the required topology/connection/pingall/flow-table evidence, policy tests, traffic
-and CSV/graph outputs, low/high-rate IDS tests, legitimate-host continuity and h8
-recovery. Demonstrate full functionality once and measure four metrics over **five
-independent runs**, reporting every run and each metric's mean (p.5). Preserve raw
-evidence; label failed/missing measurements honestly. No VM, WSL, Docker, or network
-environment is created in this phase.
+That Phase5 record was local only. Phase10 now supplies one complete native
+functional demonstration and five independent quantitative runs; see its validation
+report for every metric, mean/sample SD, exact CLI, raw evidence and limitations.
+The final report and demonstration video remain separate future work.
 
 ## Phase 6 audit and local freeze
 
@@ -462,7 +462,7 @@ FINAL REPORT AND VIDEO: **PENDING.**
 
 At the Phase6 baseline T3-04 lacked independent TCP packet-rate measurement. The
 targeted correction below supersedes that code gap; the audit itself is preserved.
-No real OpenFlow/IDS/five-run result is VERIFIED.
+At that historical Phase6 checkpoint no real OpenFlow/IDS/five-run result was VERIFIED.
 The worker now records connect_attempted, so local socket/bind errors cannot pass
 as h8 blocking evidence. No report, video, submission ZIP or experimental data was
 created. C-01 is now internally closed by the user's lowercase decision.
