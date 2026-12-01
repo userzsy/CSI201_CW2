@@ -4,8 +4,11 @@ Phases 1-4 implement network/topology, policy/Ryu app, traffic/server/monitoring
 and IDS/mitigation; Phase 5 implements system orchestration and performance
 calculation with local unit validation. Phase 8 additionally validated limited native
 startup/forwarding/statistics/TCP lifecycle on Ubuntu. Phase9 now validates Task1-4
-core native functionality, with measured rate/capture limitations; Task5 performance
-and final deliverables remain pending. See [Phase9](phase9-functional-validation.md)
+core native functionality, with measured rate/capture limitations. Phase10 verifies
+complete integration and five independent performance runs. Phase11 audits unchanged
+production source, raw evidence and measurement boundaries; final report/video/ZIP
+remain pending. See [Phase11 audit](phase11-final-coursework-code-audit.md),
+[Phase10](phase10-performance-validation.md), [Phase9](phase9-functional-validation.md)
 and the historical [Phase8](phase8-ubuntu-native-validation.md). The original
 [PDF](reference/Coursework_II.pdf) is authoritative. **A** denotes an explicit
 coursework requirement; **B** denotes a proposed engineering decision; **C** denotes

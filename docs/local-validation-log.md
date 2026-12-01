@@ -1069,3 +1069,54 @@ and T5-15 analysis prepared while final-report obligations remain pending.
 Owned resources cleaned, original disconnected legacy s1 restored; old snapshots
 preserved. Final Git/snapshot/shutdown metadata remains external to avoid commit
 self-reference. PASS WITH LIMITATIONS; stop at Phase10, no automatic Phase11.
+# Phase11 — final code audit and freeze — 2026-12-01
+
+Entry main aefad28d1146628c20e832cdeb8b008725db7f50, remote equal and clean;
+explicit Phase11 plus Report_Materials addendum authorized. Original11 PDF pages
+and Fig1 reviewed,11 production/12 test modules audited; no production/test edits.
+All23 working-tree Python hashes and all305 test methods retained. No new tests,
+software install/upgrade/downgrade, parameter tuning or full repeated experiments.
+
+Evidence: D:\Campus\CSI201_CW2_Evidence\Phase11\20261201-114118.
+New independent raw audit: Phase9 native103/103, Phase10 original119/119 and
+complete264-item evidence manifest all SHA256 match; JSON234/JSONL30/CSV67/SVG31/
+PNG33 parse;20 project SVGs rebuilt from original CSV and matched. Known final
+auxiliary pcap tail remains incomplete and is not re-diagnosed or rewritten.
+Source/provenance manifests match; source labels/base_commit are distinguished
+from the actually tested Phase9 candidate01 payload. All11 production files equal
+candidate01 after only EOL normalization. Fraction/Decimal independently reproduces
+all five four-metric scalars, means and sample SD; no project metric helper used.
+
+Mean RTT3.70456ms/active peak106/detection9425.723586ms/Barrier2.894278ms;
+sample SD1.61664546144/0/22.54294711734/.59518250405. Original units/boundaries
+and first-probe/worker-start/window/grace limitations retained.
+All94 RTM requirement/page/component cells preserved;64 named test refs resolve.
+T3-14/T4-16/T5-14/T5-15 formal-report duties and human/final-submission duties remain open.
+
+Current OVS2.13.8 retained; kernel5.15.0-139 differs from historical-46. No cause
+guessed and no software changed here. Ubuntu entry305/0.844s, compileall PASS.
+Real limited smoke854bbab7-945a-4263-b896-140389dd7907:3DPID/OF1.3, h7 server,
+public CLI ICMP3/3, TCP1connection/20messages, connection-mode2/2; current-kernel
+TCP_INFO MEASURED20data segments. Owned cleanup PASS, original disconnected s1 restored.
+Windows final305/3.287s and compileall PASS, no failure/error/skip. Exact final-tree
+Ubuntu regression and targeted new-guide CLI verification remain separately
+recorded in Regression_Tests/*final*, Native_Smoke/final-guide-* and final-handoff.json.
+Test-run-history.csv maps different historical durations to their exact log files.
+
+Created final operation guide, eleven-file SHA manifest and final audit. Code
+statistics: production3921physical/2830code/41comment-only/672docstring/378blank,
+test4379physical/3337code/5comment-only/529docstring/508blank.194+465docstrings,
+31+35classes,152+418functions; counting method documented, not logical SLOC.
+
+Authorized report-materials package created at D:\Campus\CSI201_CW2_Report_Materials.
+Genuine full copies/continuous text excerpts, source/line/API facts, task-separated
+CSV/SVG/PNG, same-run security timeline, precision/rounded/LaTeX metric tables,
+limits/provenance and final test sources; no formal report prose, generated-AI
+visual evidence, Video, ZIP or Learning Mall upload. Final copy manifest/index
+and Git/tree/tag/snapshot/power state are verified in external handoff metadata.
+CODE FREEZE WITH LIMITATIONS; stop after Phase11 and materials package.
+
+Phase11 first new-guide CLI check failed on Mininet host-token expansion and
+py expression-only syntax. Docs/external harness corrected with quoted host
+arguments and px for import/assignment; production/tests unchanged. Failure and
+owned cleanup retained in Native_Smoke/Failed_Guide_Check_01; targeted rerun required.

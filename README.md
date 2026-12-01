@@ -2,10 +2,16 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase 10 integrated native functionality and five independent
-Task5 performance runs passed, with documented measurement/environment limitations.**
+**CURRENT STATUS: Phase11 final code audit — CODE FREEZE WITH LIMITATIONS.**
+Core Task1-5 native evidence and five-run metrics have been independently audited.
+Production/tests/validated parameters remain unchanged; formal report/video/ZIP remain pending.
 
 **CURRENT ENVIRONMENTS: Windows Python 3.12.14 and Ubuntu Python 3.8.10.**
+Use the [final operation guide](docs/final-operation-guide.md),
+[eleven-file Codes/SHA256 manifest](docs/final-submission-code-manifest.md) and
+[final coursework code audit](docs/phase11-final-coursework-code-audit.md).
+The external [Report materials index](D:/Campus/CSI201_CW2_Report_Materials/Report_Materials_Index.md)
+contains genuine copied evidence, data tables, source locations and remaining-report duties.
 See [Phase9 functional validation](docs/phase9-functional-validation.md) for actual
 evidence, the ICMP count fix, rate results and limitations. The earlier
 [Phase8 record](docs/phase8-ubuntu-native-validation.md) remains historical evidence.
@@ -31,7 +37,11 @@ systems. Phase10 verifies the full original functional CLI and five fresh perfor
 networks; each real RTT run succeeds5/5. Mean RTT3.70456ms, peak active entries106,
 detection9425.723586ms and Barrier confirmation2.894278ms. Required metrics and
 their means/sample SD were independently recalculated from original evidence.
-Final report/video/ZIP and Phase11 remain pending; stop after Phase10.
+Phase11 independently verifies source equivalence, all94 RTM rows, raw manifests,
+five-run calculations and20 reproducible SVGs, with limited current-environment startup.
+OVS remains2.13.8; current boot kernel-139 differs from historical-46 and is separately recorded.
+Final report/video/ZIP, AI acknowledgment and member explanation checks remain pending.
+Stop after the Phase11 code freeze and report-materials handoff.
 
 ## Purpose and authoritative specification
 
@@ -312,11 +322,11 @@ review were temporary and removed. See [Phase 3 validation](docs/local-validatio
 
 ## Task 4 IDS, mitigation and recovery
 
-All behavior below is **implemented and locally tested only**; no real security
-experiment, mitigation or calibrated threshold has been claimed. IDSConfig initial
+The following APIs were implemented in Phase4 and subsequently native-verified in
+Phase9/10; the final audit retains the measured limits. IDSConfig engineering
 settings are W=5 s, threshold=5 confirmed new generations/s, low=1 connection/s,
 high=10 connections/s and hard timeout=15 s, targeting h8->h7 TCP. These are initial
-engineering values, not coursework-mandated or experimentally validated values.
+engineering values, not coursework-mandated or independently optimized values.
 Task 3's default50 connections/s remains unchanged; Task 4 callers explicitly use
 IDS_SETTINGS rates. Separate clean runs are needed to interpret low/high results
 and avoid silently treating source-port/TIME_WAIT failures as achieved traffic.

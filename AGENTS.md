@@ -3,17 +3,21 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 10 Task5 integration and five independent experiments**,
-approved2026-11-30, baseline9a8442338a91dfc37202b8ebe9c1f674d6b14600.
+Current authorized scope: **Phase 11 final coursework code audit and code freeze**,
+approved2026-12-01, baseline aefad28d1146628c20e832cdeb8b008725db7f50.
 Use only CSI201_CW2_Ubuntu; preserve all305 existing test methods/assertions.
-One native functional run, five independent performance runs, four metrics with
-means/sample standard deviations, independent recalculation, necessary docs/RTM,
-commit/push and a new Phase10_Validated snapshot are authorized. Keep production
-code and Phase9-validated settings unchanged unless a new integration/measurement
-defect is reproduced. Accept the recorded Phase9 rate/capture/rule_role limitations.
+Audit the original11-page PDF, all production/tests,94 RTM rows, Phase9/10 raw
+evidence and independently recalculate performance. Final guides/manifests/statistics,
+dual-environment regression, limited native smoke, commit/push, optional new final
+tag and CSI201_CW2_Final_Validated snapshot are authorized. The report evidence
+package at D:\Campus\CSI201_CW2_Report_Materials is also explicitly authorized;
+copy genuine originals with provenance, without writing the formal report.
+Keep production/tests and validated parameters unchanged unless a demonstrated
+core defect requires a minimal fix. Preserve all accepted measurement limitations.
 No installs/upgrades, original VM/OVA/snapshot modification, broad refactor,
-course topology/policy changes, final report/video/ZIP or automatic Phase11.
-Stop after Phase10 handoff. See [Phase9 report](docs/phase9-functional-validation.md).
+course topology/policy changes, formal report/video/ZIP or Learning Mall upload.
+Stop after Phase11 code freeze and evidence-package handoff; no automatic next work.
+See [Phase10 report](docs/phase10-performance-validation.md).
 Historical boundaries below are superseded only within this explicit approval.
 Never infer approval for the next phase from completion of the current one.
 

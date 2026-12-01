@@ -4,8 +4,11 @@
 and Task 4 tracker/IDS/mitigation below are implemented under phase-specific approvals.
 Phase 5 integration/performance interfaces are implemented and locally tested.
 Phase 8 validated these runtime boundaries in limited real Ubuntu startup tests;
-Phase9 subsequently validated Task1-4 core native behavior. Task5 performance and
-final deliverables remain pending. See [Phase9](phase9-functional-validation.md)
+Phase9 subsequently validated Task1-4 core native behavior; Phase10 supplies the
+integrated workflow and five genuine performance runs. Phase11 audits these same
+interfaces/schemas without changing production code. Final report/video/ZIP remain
+pending. See [Phase11 audit](phase11-final-coursework-code-audit.md),
+[Phase10](phase10-performance-validation.md), [Phase9](phase9-functional-validation.md)
 and [Phase8](phase8-ubuntu-native-validation.md). ICMP uses -c for request count;
 the parent duration timeout bounds execution, avoiding the course ping's combined
 -c/-w reply-count behavior under loss (P9-01). Formats are **B - engineering
