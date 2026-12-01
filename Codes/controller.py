@@ -1,9 +1,10 @@
-"""Task 2-4 的 Ryu OpenFlow 1.3 转发、统计适配与入口 IDS 控制器。
+"""Implement Tasks 2-4 using real Ryu OpenFlow 1.3 forwarding, statistics and ingress IDS.
 
-依赖课程环境的真实 Ryu，使用 config.py 的常量和 policy.py 的纯策略；Windows
-测试只在上下文注入 Ryu API 替身，无生产回退。Task 5 仅增加 run/status/event
-协调接口，编排仍归 experiment.py；不在 Windows 运行真实实验。
-依据 PDF pp.3-5；FlowRemoved 决定恢复，Barrier 记录有序处理确认而非端到端探测。
+Use config.py constants and policy.py decisions. Windows tests inject temporary Ryu API
+doubles; production has no fallback. Task 5 adds run/status/event coordination, while
+experiment.py retains orchestration ownership. Real experiments require Ubuntu. PDF pp.3-5
+applies: FlowRemoved ends mitigation; Barrier confirms ordered processing rather than
+end-to-end packet blocking.
 """
 
 import csv
@@ -30,7 +31,7 @@ if __package__:
     from .runtime import RuntimeContext, listener_is_ready, read_json
     from .flow_tracker import FlowTracker, FlowRecord, RateWindow, TCPFlowKey
 else:
-    # ryu-manager 从 Codes 目录按文件加载时，仍使用同目录配置而不改系统路径。
+    # Load same-directory configuration when ryu-manager imports the file from Codes; leave system paths unchanged.
     import config
     from policy import PolicyAction, check_policy
     from monitoring import Monitor, network_active_snapshot, record_csv
@@ -49,10 +50,11 @@ SECURITY_COLUMNS = (
 
 @dataclass
 class MitigationRecord:
-    """一次告警/缓解的关联状态，源/目的/入口/cookie/event ID 均固定。
+    """Associate one alert/mitigation with fixed endpoints, ingress, cookie and event ID.
 
-    REQUESTED -> PENDING_BARRIER -> ACTIVE；REMOVED/ABSENT/FAILED/DISCONNECTED 为终态。
-    UNCONFIRMED 表示发送/Barrier 失败但实际安装未知，不能冒充成功或重置超时。
+    REQUESTED -> PENDING_BARRIER -> ACTIVE; REMOVED/ABSENT/FAILED/DISCONNECTED are terminal
+    states. UNCONFIRMED means sending or Barrier failed and installation is unknown; it must
+    not be reported as success or restart the timeout.
     """
 
     event_id: str
@@ -78,24 +80,26 @@ class MitigationRecord:
 
 
 def _timestamp() -> str:
-    """产生 UTC ISO 8601 日志时间；不用于后续性能计时或伪造实验结果。"""
+    """Return UTC ISO 8601 log time, never a performance clock or fabricated measurement."""
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 class NetGuardianController(app_manager.RyuApp):
-    """单个 Ryu 应用，拥有 datapaths 与按 DPID 隔离的 mac_to_port。
+    """Own datapaths and per-DPID MAC-to-port tables in one Ryu application.
 
-    datapaths 保存当前连接对象，防止旧连接的迟到事件清除新连接状态；
-    mac_to_port[dpid][mac] 保存入口端口，不在不同交换机之间共享学习结果。
-    policy.py 不变，统计委托 monitoring.py；flow_tracker.py 是纯逻辑，不拥有 Ryu handler。
+    Keep current connection objects so late events from replaced connections cannot clear new
+    state. mac_to_port[dpid][mac] records ingress ports independently per switch. Policy
+    remains in policy.py, statistics in monitoring.py, and pure tracking in flow_tracker.py,
+    which owns no Ryu handlers.
     """
 
     OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """初始化应用状态；参数转交 RyuApp，返回 None，框架异常原样传播。
+        """Initialize in-memory application state and forward arguments to RyuApp.
 
-        副作用仅为建立内存表；轮询由框架 start 启动，不在构造时创建文件或网络。
+        Return None and propagate framework errors. Framework start owns polling; the
+        constructor itself creates no files or network resources.
         """
         super().__init__(*args, **kwargs)
         self.datapaths: Dict[int, Any] = {}
@@ -124,12 +128,14 @@ class NetGuardianController(app_manager.RyuApp):
         self._control_id = None
 
     def _results_directory(self) -> Path:
-        """集成模式输出归本 run，手动模式保留旧目录；此函数不创建文件。"""
+        """Return this run's output directory, or the manual-mode directory, without creating it."""
         return (self.runtime.directory if self.runtime is not None else
                 Path(__file__).resolve().parent / self.monitoring.settings.results_directory)
 
     def _publish_runtime_status(self, controller_state: str = "RUNNING") -> None:
-        """原子发布真实进程 listener/DPID/MAC/监控状态；无 runtime 时完全无 I/O。"""
+        """Atomically publish actual listener/DPID/MAC/monitor state; do no I/O without a
+        runtime.
+        """
         if self.runtime is None:
             return
         self.runtime.status(dict(controller_state=controller_state, started=self._runtime_started,
@@ -142,7 +148,7 @@ class NetGuardianController(app_manager.RyuApp):
                                  ids_interval_s=self.ids.settings.monitoring_interval_s))
 
     def _stop_monitoring_requested(self) -> bool:
-        """同 run 原子控制文件只允许 STOP_MONITORING，在既有协程检查，不另建轮询器。"""
+        """Read this run's atomic STOP_MONITORING command within the existing polling coroutine."""
         if self.runtime is None:
             return False
         command = read_json(self.runtime.directory / "control.json")
@@ -154,16 +160,19 @@ class NetGuardianController(app_manager.RyuApp):
         return True
 
     def _new_cookie(self, role: int) -> int:
-        """会话+安装序号+角色生成唯一 cookie；耗尽时抛错，绝不回绕误认旧回调。"""
+        """Create session/serial/role cookies; raise on exhaustion rather than wrap and
+        misassociate old callbacks.
+        """
         self._cookie_serial += 1
         if self._cookie_serial > config.COOKIE_GENERATION_LIMIT:
             raise RuntimeError("controller cookie 安装序号耗尽")
         return self._cookie_session | (self._cookie_serial << config.COOKIE_GENERATION_SHIFT) | role
 
     def _forwarding_cookie(self, record: FlowRecord) -> int:
-        """每次实际规则安装使用新 cookie，但同一活动 TCP generation 仍只计一次。
+        """Assign a new cookie per installation while counting an active TCP generation once.
 
-        替换规则后删除旧 cookie 关联，迟到的旧 FlowRemoved/统计不得退休或确认新安装。
+        Remove the replaced cookie association so late FlowRemoved or statistics cannot retire
+        or confirm the replacement installation.
         """
         old = self._record_cookies.get(record.generation)
         if old is not None:
@@ -174,9 +183,11 @@ class NetGuardianController(app_manager.RyuApp):
         return cookie
 
     def _queue_security(self, record: MitigationRecord, record_type: str, now: float) -> None:
-        """排队CSV字段快照；runtime模式同步写JSONL，保留ALERT/Barrier现场整数ns。
+        """Queue CSV snapshots and synchronously journal runtime ALERT/Barrier integer
+        nanoseconds.
 
-        CSV仍由唯一poll writer刷新；小量JSONL I/O可能阻塞event loop，须在Ubuntu校准。
+        The single polling writer still flushes CSV. Small JSONL writes can block the event
+        loop; their native timing is an experimental concern, not a latency guarantee.
         """
         self._security_rows.append(dict(
             run_id=self.monitoring.run_id, event_id=record.event_id, record_type=record_type,
@@ -203,9 +214,10 @@ class NetGuardianController(app_manager.RyuApp):
             self.runtime.emit(record_type, data, record.event_id, captured_ns)
 
     def _flush_security_events(self, directory: Optional[Path] = None) -> None:
-        """单 poll writer 追加 security_events.csv；无真实告警则不创建文件。
+        """Append security_events.csv through one polling writer only when events exist.
 
-        测试可指定临时目录；header/尾行错误或 I/O 失败向上报告，不能静默修复证据。
+        Tests may supply a temporary directory. Invalid headers, incomplete tails and I/O
+        errors propagate; do not silently repair experimental evidence.
         """
         if not self._security_rows:
             return
@@ -229,7 +241,9 @@ class NetGuardianController(app_manager.RyuApp):
         self._security_rows.clear()
 
     def _finish_mitigation(self, record: MitigationRecord, state: str, now: float) -> None:
-        """结束当前 cookie 的活动状态，旧记录不影响新事件；只有真实 FlowRemoved 填移除时间。"""
+        """End only the current cookie's mitigation; fill removal time only for an actual
+        FlowRemoved.
+        """
         if self.mitigations.get(record.ingress_dpid) is not record:
             return
         record.state = state
@@ -237,9 +251,11 @@ class NetGuardianController(app_manager.RyuApp):
         self._queue_security(record, state, now)
 
     def _begin_mitigation(self, window: RateWindow, now: float) -> Optional[MitigationRecord]:
-        """真实可疑窗口触发一次告警和一次 DROP/Barrier；活动事件期间完全幂等。
+        """Emit one alert and one DROP/Barrier for a suspicious window, idempotently while
+        active.
 
-        DROP 是 h8->h7 IPv4/TCP，idle5/hard15，任一到期即可恢复，绝不自动重装延长。
+        Scope DROP to h8->h7 IPv4/TCP with idle5/hard15. Either timeout may restore access;
+        never reinstall automatically to extend mitigation.
         """
         dpid = self.ids.ingress_dpid
         if dpid in self.mitigations or not window.suspicious:
@@ -285,7 +301,9 @@ class NetGuardianController(app_manager.RyuApp):
         return record
 
     def _evaluate_ids(self, now: float) -> None:
-        """唯一调度协程发布封闭窗口，严格超阈值且无活动缓解时才触发动作。"""
+        """Publish closed windows in the single scheduler; act only above threshold with no
+        active mitigation.
+        """
         for window in self.ids.evaluate(now):
             if self.runtime is not None:
                 self.runtime.emit("IDS_WINDOW", dict(index=window.index, start_mono_s=window.start_mono_s,
@@ -297,7 +315,9 @@ class NetGuardianController(app_manager.RyuApp):
                                  if record.active or (record.key, record.generation) in self.ids.retired_pending}
 
     def _disconnect_ids(self, datapath: Any) -> None:
-        """当前连接断开/替换时清理入口跟踪与缓解；不伪造 FlowRemoved/到期时间。"""
+        """Clear ingress tracking and mitigation on current-connection loss/replacement without
+        inventing removal events.
+        """
         now = time.monotonic()
         self.ids.disconnect(datapath.id, now)
         if datapath.id == self.ids.ingress_dpid:
@@ -308,7 +328,9 @@ class NetGuardianController(app_manager.RyuApp):
                 self._finish_mitigation(record, "DISCONNECTED", now)
 
     def _key_from_match(self, match: dict) -> Optional[TCPFlowKey]:
-        """只从完整 IPv4/TCP match 提取五元组；缺字段/非法值返回 None，不猜测端口。"""
+        """Extract a complete IPv4/TCP five-tuple; return None for missing/invalid fields rather
+        than guessing ports.
+        """
         try:
             if match["eth_type"] != ether_types.ETH_TYPE_IP:
                 return None
@@ -317,9 +339,11 @@ class NetGuardianController(app_manager.RyuApp):
             return None
 
     def _confirm_statistics(self, rows: List[dict], sample_time: float) -> None:
-        """完整入口快照按已登记 cookie 确认代；替换后的旧 cookie/下游/非转发条目不计数。
+        """Confirm registered generations using complete ingress snapshots and their cookies.
 
-        已退休候选的 cookie 可在宽限内保留，只有移除前请求的迟到快照能确认该旧代。
+        Ignore replaced cookies, downstream observations and non-forwarding entries. Retired
+        candidates may retain cookies during grace; only a snapshot requested before removal
+        can confirm that retired generation.
         """
         for row in rows:
             cookie = int(row["cookie"], 16)
@@ -336,14 +360,15 @@ class NetGuardianController(app_manager.RyuApp):
         if (mitigation is not None and mitigation.installation_request_mono_s is not None
                 and self.monitoring.started > mitigation.installation_request_mono_s
                 and not any(int(row["cookie"], 16) == mitigation.cookie for row in rows)):
-            # 已在 Flow_Mod 后发出的完整统计确认不存在；记录观察时间，不捏造实际 expiry。
+            # A complete snapshot requested after FlowMod proves absence; record observation time, not an invented expiry.
             self._finish_mitigation(mitigation, "ABSENT", sample_time)
 
     @set_ev_cls(ofp_event.EventOFPBarrierReply, MAIN_DISPATCHER)
     def barrier_reply_handler(self, event: Any) -> None:
-        """读取 event.msg 的datapath/xid，记录同连接同Barrier安装确认，返回None。
+        """Record same-connection, matching-XID Barrier confirmation from event.msg; return None.
 
-        T4-09/T5-13：重复/旧回复不改时间；更新缓解内存/事件，runtime I/O错误向框架传播。
+        T4-09/T5-13: ignore duplicate/old replies without changing timestamps. Update
+        mitigation state/events and propagate runtime I/O errors to the framework.
         """
         msg = event.msg
         record = self.mitigations.get(msg.datapath.id)
@@ -357,10 +382,11 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPErrorMsg, [CONFIG_DISPATCHER, MAIN_DISPATCHER])
     def error_msg_handler(self, event: Any) -> None:
-        """按 event.msg 的连接/xid/type/code 关联错误，返回None并记录缓解状态。
+        """Associate event.msg connection/XID/type/code errors with mitigation; return None.
 
-        Flow_Mod拒绝为FAILED，Barrier错误为UNCONFIRMED；旧事件忽略。
-        T4-09：不把发送错误当安装成功，runtime记录I/O错误向框架传播。
+        A rejected FlowMod becomes FAILED; a Barrier error becomes UNCONFIRMED. Ignore old
+        connections. T4-09 forbids claiming installation after a send error; runtime journal
+        I/O errors propagate.
         """
         msg = event.msg
         record = self.mitigations.get(msg.datapath.id)
@@ -376,10 +402,11 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPFlowRemoved, MAIN_DISPATCHER)
     def flow_removed_handler(self, event: Any) -> None:
-        """按 event.msg 的cookie/连接/匹配退休转发代或结束缓解，返回None。
+        """Retire a forwarding generation or mitigation using event.msg connection/cookie/match.
 
-        T4-04/11：旧回调忽略；更新内存/真实移除原因与时长，不伪造精确交换机时钟。
-        runtime I/O或异常消息字段错误向框架传播，恢复需实际后续流量证明。
+        Return None; ignore old callbacks (T4-04/11). Record actual removal reason/duration,
+        not an invented switch timestamp. Runtime I/O or malformed message errors propagate;
+        subsequent real traffic must demonstrate recovery.
         """
         msg = event.msg
         if self.datapaths.get(msg.datapath.id) is not msg.datapath:
@@ -408,9 +435,10 @@ class NetGuardianController(app_manager.RyuApp):
             self._finish_mitigation(mitigation, "REMOVED", now)
 
     def start(self) -> Any:
-        """无参数，启动唯一hub轮询协程并返回框架结果；已运行时返回None。
+        """Start the single hub polling coroutine and return the framework result.
 
-        T3-06/07/T5-01：更新运行状态/事件，不建每交换机线程；框架或runtime I/O错误传播。
+        Take no arguments; return None if already running. Update runtime state/events without
+        per-switch threads (T3-06/07/T5-01). Framework/runtime I/O errors propagate.
         """
         if self._monitor_running:
             return None
@@ -426,9 +454,10 @@ class NetGuardianController(app_manager.RyuApp):
         return result
 
     def stop(self) -> None:
-        """无参数，停止/等待轮询并交回Ryu，最后刷新事件，成功返回None。
+        """Stop/join this application's polling coroutine, stop Ryu, then flush events.
 
-        仅清理本app协程，框架/文件错误传播；未完成分片不冒充完整采样（T3-08/T5-01）。
+        Take no arguments and return None on success. Framework/file errors propagate; partial
+        multipart data never becomes a complete sample (T3-08/T5-01).
         """
         self._monitor_running = False
         if self._monitor_thread is not None:
@@ -438,16 +467,17 @@ class NetGuardianController(app_manager.RyuApp):
         try:
             super().stop()
         finally:
-            self._flush_security_events()  # 先停框架 handler，最后刷新其可能排队的生命周期行。
+            self._flush_security_events()  # Stop framework handlers before the final flush of lifecycle events they may have queued.
             if self.runtime is not None:
                 self._monitor_status = "STOPPED"
                 self.runtime.emit("CONTROLLER_STOPPED", {})
                 self._publish_runtime_status("STOPPED")
 
     def _request_statistics(self) -> None:
-        """为完整配置 roster 开始一个周期，仅向在线 datapath 发送 flow/port 请求。
+        """Start a full-roster interval and request flow/port statistics from online datapaths.
 
-        set_xid/register 在 send_msg 前执行；发送失败保留缺失状态而不伪造空回复。
+        Assign and register XIDs before send_msg. Failed sends retain missing state rather
+        than fabricating empty replies.
         """
         self.monitoring.begin_interval(self.datapaths)
         for dpid in self.monitoring.required:
@@ -466,10 +496,12 @@ class NetGuardianController(app_manager.RyuApp):
                     self.logger.exception("stats_request_failed dpid=%016x kind=%s", dpid, kind)
 
     def _monitor_loop(self) -> None:
-        """一个 hub 协程协调 polling/deadline；事件handler不写CSV或生成图表。
+        """Coordinate polling/deadlines in one hub coroutine; handlers do not write CSV or
+        graphs.
 
-        CSV 仅在此协程写入，磁盘错误记日志并停止采集，避免把失败输出当成功；
-        图表由显式离线 CLI 生成，不占用控制器循环。实际高负载延迟须 Ubuntu 测量。
+        Only this writer appends CSV. Disk failures stop collection and are logged, not
+        reported as successful output. Explicit offline CLI generates graphs outside the
+        controller loop. High-load latency needs actual native measurements.
         """
         try:
             while self._monitor_running:
@@ -507,7 +539,9 @@ class NetGuardianController(app_manager.RyuApp):
                 self._publish_runtime_status()
 
     def _statistics_reply(self, event: Any, kind: str) -> None:
-        """只接受当前连接的 multipart 回复，委托收集器；不在事件 handler 写 CSV。"""
+        """Accept multipart replies only from current connections and delegate collection without
+        handler-side CSV writes.
+        """
         msg = event.msg
         if self.datapaths.get(msg.datapath.id) is msg.datapath:
             accepted = self.monitoring.receive(msg.datapath.id, kind, msg.xid, msg.body,
@@ -515,7 +549,7 @@ class NetGuardianController(app_manager.RyuApp):
             reply = self.monitoring.replies.get((msg.datapath.id, kind))
             if accepted and kind == "flow" and msg.datapath.id == self.ids.ingress_dpid and reply is not None and reply.complete:
                 try:
-                    # 重用 Phase 3 的完整快照校验，不能用未经最终分片/字段验证的统计确认。
+                    # Reuse complete-snapshot validation; unvalidated or unfinished multipart data cannot confirm IDS flows.
                     rows = self.monitoring._flows(reply.records, {})
                 except (ValueError, TypeError, AttributeError, KeyError):
                     self.logger.warning("invalid_flow_snapshot_for_ids dpid=%016x", msg.datapath.id)
@@ -524,27 +558,29 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
     def flow_stats_reply_handler(self, event: Any) -> None:
-        """将 event.msg Flow Statistics Reply 委托到关联器，返回None（T3-06/T4-01）。
+        """Delegate event.msg FlowStats replies to correlation state; return None (T3-06/T4-01).
 
-        更新分片/入口确认内存；错XID/旧连接忽略，最后一片前不完成snapshot。
-        不写CSV；消息/API及runtime事件I/O错误向框架传播。
+        Update multipart/ingress-confirmation state; ignore wrong XIDs or old connections. A
+        snapshot completes only after the final part. Do not write CSV here; message/API and
+        runtime journal errors propagate.
         """
         self._statistics_reply(event, "flow")
 
     @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
     def port_stats_reply_handler(self, event: Any) -> None:
-        """将 event.msg Port Statistics Reply 委托到关联器，返回None（T3-07）。
+        """Delegate event.msg PortStats replies to correlation state; return None (T3-07).
 
-        更新分片内存，原始累积counter由模块计算delta；不写CSV，消息/API错误传播。
+        Update multipart state and let monitoring derive deltas from cumulative counters. Do
+        not write CSV here; message/API errors propagate.
         """
         self._statistics_reply(event, "port")
 
     @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
     def switch_features_handler(self, event: Any) -> None:
-        """为 features 事件建立状态并安装持久 table-miss（T2-05，PDF p.3）。
+        """Initialize a features connection and install persistent table-miss (T2-05, PDF p.3).
 
-        参数: event.msg.datapath 是该交换机连接；返回 None。
-        异常: Ryu 构造/发送错误向框架传播；副作用: 清空此 DPID 的旧学习表并发送规则。
+        event.msg.datapath identifies the connection; return None. Reset only this DPID's
+        learning table and send rules. Ryu construction/send errors propagate.
         """
         datapath = event.msg.datapath
         if self.datapaths.get(datapath.id) is not None:
@@ -565,10 +601,10 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPStateChange, [MAIN_DISPATCHER, DEAD_DISPATCHER])
     def state_change_handler(self, event: Any) -> None:
-        """跟踪连接/断开事件，仅清理对应连接的内存表。
+        """Track event.datapath/event.state and clear only the corresponding connection state.
 
-        参数: event.datapath/event.state；返回 None；框架异常原样传播。
-        副作用: 更新当前连接和学习表，不发删除流表命令，不影响 table-miss。
+        Return None and propagate framework errors. Update current connection/MAC tables; send
+        no flow-deletion commands and do not remove table-miss.
         """
         datapath = event.datapath
         if event.state == MAIN_DISPATCHER:
@@ -595,7 +631,9 @@ class NetGuardianController(app_manager.RyuApp):
         idle_timeout: int = config.DYNAMIC_IDLE_TIMEOUT,
         flags: int = 0,
     ) -> None:
-        """统一 ADD 路径；动态规则默认 idle5，只有 table-miss 显式传入 0。"""
+        """Use one ADD path: dynamic entries default to idle5; only table-miss explicitly uses
+        zero.
+        """
         parser, ofp = datapath.ofproto_parser, datapath.ofproto
         instructions = [parser.OFPInstructionActions(ofp.OFPIT_APPLY_ACTIONS, actions)] if actions else []
         fields = dict(
@@ -603,13 +641,15 @@ class NetGuardianController(app_manager.RyuApp):
             cookie=cookie, priority=priority, match=match, instructions=instructions,
             idle_timeout=idle_timeout, hard_timeout=0, flags=flags,
         )
-        # buffer_id=0 也是有效缓存；不能用 truthiness，否则可能重复释放同一包。
+        # buffer_id=0 is valid; a truthiness check could release a buffered packet twice.
         if buffer_id is not None:
             fields["buffer_id"] = buffer_id
         datapath.send_msg(parser.OFPFlowMod(**fields))
 
     def _learn_mac(self, datapath: Any, mac: str, port: int) -> None:
-        """更新本 DPID 的源 MAC；移动时仅清除该 MAC 的 forwarding-cookie 规则。"""
+        """Learn this DPID's source MAC and remove only matching forwarding-cookie rules on a
+        move.
+        """
         table = self.mac_to_port[datapath.id]
         old_port = table.get(mac)
         if old_port == port:
@@ -617,7 +657,7 @@ class NetGuardianController(app_manager.RyuApp):
         table[mac] = port
         if old_port is not None:
             parser, ofp = datapath.ofproto_parser, datapath.ofproto
-            # 旧的目的输出和旧的源入口都可能失效；cookie 过滤保护策略与 table-miss。
+            # A MAC move invalidates old source/destination forwarding; cookie filtering protects policy and table-miss.
             for field in ("eth_src", "eth_dst"):
                 datapath.send_msg(parser.OFPFlowMod(
                     datapath=datapath, command=ofp.OFPFC_DELETE,
@@ -633,17 +673,18 @@ class NetGuardianController(app_manager.RyuApp):
 
     @set_ev_cls(ofp_event.EventOFPPacketIn, MAIN_DISPATCHER)
     def packet_in_handler(self, event: Any) -> None:
-        """处理 Packet_In：先学习、再 IPv4 策略、最后安装规则或发 Packet_Out。
+        """Process Packet_In through MAC learning, IPv4 policy, then FlowMod or PacketOut.
 
-        参数: event.msg 提供 datapath、match/in_port、buffer_id 和 data；返回 None。
-        异常: OpenFlow 构造/发送错误原样传播；不完整 IPv4 或无效地址记日志并丢弃。
-        副作用: 更新本交换机 MAC 表并发送 Flow_Mod/Packet_Out；目标SYN交给入口IDS，
-        仅作为候选，完整统计确认后才计新流；活动缓解阻止匹配Packet_Out绕过DROP。
+        event.msg supplies datapath, match/in_port, buffer_id and data; return None. OpenFlow
+        construction/send errors propagate; malformed IPv4/address data is logged and dropped.
+        Update only this switch's MAC table. Target SYN creates an ingress IDS candidate
+        counted only after complete statistics; active mitigation also blocks PacketOut from
+        bypassing DROP.
         """
         msg = event.msg
         datapath = msg.datapath
         if self.datapaths.get(datapath.id) is not datapath:
-            return  # 旧连接的迟到 Packet_In 不得污染重新连接后的学习表。
+            return  # Late PacketIn from an old connection must not contaminate a reconnected switch's learning table.
         parser, ofp = datapath.ofproto_parser, datapath.ofproto
         in_port = msg.match["in_port"]
         pkt = packet.Packet(msg.data)
@@ -663,7 +704,7 @@ class NetGuardianController(app_manager.RyuApp):
                 self.logger.warning("invalid_ipv4 dpid=%016x", datapath.id)
                 return
             if decision.action is PolicyAction.DENY:
-                # T2-08：L3 DROP 不带 TCP/MAC 限制，但明确匹配 IPv4，绝不误伤 ARP。
+                # T2-08: L3 DROP matches IPv4 source/destination without TCP/MAC restrictions and must not block ARP.
                 self._add_flow(
                     datapath, config.POLICY_DROP_PRIORITY,
                     parser.OFPMatch(eth_type=ether_types.ETH_TYPE_IP, ipv4_src=ip.src, ipv4_dst=ip.dst),
@@ -673,7 +714,7 @@ class NetGuardianController(app_manager.RyuApp):
                     "policy_drop timestamp=%s dpid=%016x source=%s destination=%s reason=%s",
                     _timestamp(), datapath.id, ip.src, ip.dst, decision.reason,
                 )
-                return  # DENY 绝不能落入广播/未知目的的 Packet_Out 路径。
+                return  # DENY must never reach the unknown-destination/flood PacketOut path.
 
         tracked = None
         if ip is not None and ip.proto == self.ids.settings.target_protocol:
@@ -682,15 +723,15 @@ class NetGuardianController(app_manager.RyuApp):
                 key = TCPFlowKey(ip.src, ip.dst, segment.src_port, segment.dst_port, ip.proto)
                 if self.ids.is_target(key, datapath.id):
                     if datapath.id in self.mitigations:
-                        return  # DROP 已过 idle 但移除证明未到时，也不能由 Packet_Out 越过缓解。
+                        return  # Even after idle expiry, PacketOut must not bypass mitigation before removal evidence arrives.
                     if in_port == self.ids.ingress_port:
                         tracked = self.ids.record_packet_in(key, datapath.id, segment.bits, time.monotonic())
 
-        # Flood 只用于这份无环树拓扑中的未知/组播目的，不缓存 FLOOD 规则。
+        # Flood unknown/multicast destinations only in this loop-free tree; do not cache FLOOD rules.
         multicast = bool(int(eth.dst.split(":")[0], 16) & 1)
         out_port = ofp.OFPP_FLOOD if multicast else self.mac_to_port[datapath.id].get(eth.dst, ofp.OFPP_FLOOD)
         if out_port == in_port:
-            return  # 不将流量沿其入口端口送回，避免不必要的回送。
+            return  # Avoid sending traffic back through its ingress port.
         actions = [parser.OFPActionOutput(out_port)]
         if out_port != ofp.OFPP_FLOOD:
             match = self._forwarding_match(parser, pkt, eth, ip, in_port)
@@ -702,7 +743,7 @@ class NetGuardianController(app_manager.RyuApp):
                     flags=ofp.OFPFF_SEND_FLOW_REM if tracked is not None else 0,
                 )
                 if msg.buffer_id != ofp.OFP_NO_BUFFER:
-                    return  # Flow_Mod 已释放缓存包，不再发送第二份 Packet_Out。
+                    return  # FlowMod already releases the buffered packet; do not send another PacketOut.
         data = msg.data if msg.buffer_id == ofp.OFP_NO_BUFFER else None
         datapath.send_msg(parser.OFPPacketOut(
             datapath=datapath, buffer_id=msg.buffer_id, in_port=in_port, actions=actions, data=data,
@@ -711,7 +752,9 @@ class NetGuardianController(app_manager.RyuApp):
     def _forwarding_match(
         self, parser: Any, pkt: Any, eth: Any, ip: Any, in_port: int,
     ) -> Optional[Any]:
-        """按 EtherType/IPv4 协议构造窄匹配；缺 TCP 头时只逐包转发，不装宽规则。"""
+        """Build narrow EtherType/IPv4 matches; missing TCP headers allow packet forwarding but
+        no broad cached rule.
+        """
         fields = dict(in_port=in_port, eth_src=eth.src, eth_dst=eth.dst, eth_type=eth.ethertype)
         if ip is not None:
             fields.update(ipv4_src=ip.src, ipv4_dst=ip.dst, ip_proto=ip.proto)
@@ -719,6 +762,6 @@ class NetGuardianController(app_manager.RyuApp):
                 segment = pkt.get_protocol(tcp.tcp)
                 if segment is None:
                     return None
-                # C-04 工程约定：每个新 TCP 五元组均不命中旧连接的缓存转发规则。
+                # C-04 engineering rule: a new TCP five-tuple must miss existing connection forwarding entries.
                 fields.update(tcp_src=segment.src_port, tcp_dst=segment.dst_port)
         return parser.OFPMatch(**fields)

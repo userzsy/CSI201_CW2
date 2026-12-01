@@ -1,9 +1,8 @@
-"""Task 2 策略单测：独立核对 PDF p.3 Table 2，不需要 Ryu 或 Mininet。
+"""Check Task 2 policy independently against PDF page 3 Table 2 without Ryu or Mininet.
 
-仅依赖 unittest、dataclasses 和 Codes.policy；IPv4 决策的实际转发/ARP 分流由
-test_controller.py 的适配器单测另行检查，不能把此模块通过称为网络已连通。
-
-RTM：T2-06/07/08/09；纯IPv4决策与实际连通性分开。
+Uses unittest, dataclasses and Codes.policy. Controller adapter tests separately cover
+forwarding and ARP dispatch. Pure IPv4 decisions do not prove connectivity. RTM:
+T2-06/07/08/09.
 """
 
 from dataclasses import FrozenInstanceError
@@ -16,49 +15,53 @@ from Codes.policy import PolicyAction, check_policy
 
 
 class PolicyTests(unittest.TestCase):
-    """测试均返回 None，断言失败时报错；只计算策略，不产生真实网络副作用。"""
+    """Compute pure policy decisions without network effects; tests return None and report
+    assertion failures.
+    """
 
     def test_h1_allowed(self) -> None:
-        """Table 2：Administrator 1 被明确允许访问服务器。"""
+        """Allow Administrator 1 access to the server as required by Table 2."""
         self.assertEqual(check_policy("10.0.1.11", "10.0.3.40").action, PolicyAction.ALLOW)
 
     def test_h2_allowed(self) -> None:
-        """Table 2：Administrator 2 被明确允许访问服务器。"""
+        """Allow Administrator 2 access to the server as required by Table 2."""
         self.assertEqual(check_policy("10.0.1.12", "10.0.3.40").action, PolicyAction.ALLOW)
 
     def test_h3_allowed(self) -> None:
-        """Table 2：Staff 1 被明确允许访问服务器。"""
+        """Allow Staff 1 access to the server as required by Table 2."""
         self.assertEqual(check_policy("10.0.2.21", "10.0.3.40").action, PolicyAction.ALLOW)
 
     def test_h4_allowed(self) -> None:
-        """Table 2：Staff 2 被明确允许访问服务器。"""
+        """Allow Staff 2 access to the server as required by Table 2."""
         self.assertEqual(check_policy("10.0.2.22", "10.0.3.40").action, PolicyAction.ALLOW)
 
     def test_h5_allowed(self) -> None:
-        """Table 2：Engineering 被明确允许访问服务器。"""
+        """Allow Engineering access to the server as required by Table 2."""
         decision = check_policy("10.0.2.23", "10.0.3.40")
         self.assertEqual(decision.action, PolicyAction.ALLOW)
         self.assertEqual((decision.source_host, decision.destination_host), ("h5", "h7"))
         self.assertEqual(decision.reason, "table2_authorized")
 
     def test_h6_to_h7_denied(self) -> None:
-        """拒绝项限定为 Guest 到受保护服务器，不扩大到全部通信。"""
+        """Restrict denial to Guest access to the protected server rather than all communication."""
         decision = check_policy("10.0.3.31", "10.0.3.40")
         self.assertEqual(decision.action, PolicyAction.DENY)
         self.assertEqual((decision.source_host, decision.destination_host), ("h6", "h7"))
 
     def test_h6_to_each_other_host_allowed(self) -> None:
-        """T2-09：h6 到所有非受保护主机仍可正常转发。"""
+        """Check T2-09: allow h6 access to every other unprotected host."""
         for ip in ("10.0.1.11", "10.0.1.12", "10.0.2.21", "10.0.2.22", "10.0.2.23", "10.0.3.99"):
             with self.subTest(destination=ip):
                 self.assertEqual(check_policy("10.0.3.31", ip).action, PolicyAction.ALLOW)
 
     def test_h8_not_accidentally_blocked(self) -> None:
-        """h8 不在 Table 2 拒绝项中，须保留后续安全实验的正常初始路径。"""
+        """Keep the initial h8 path available because Table 2 does not deny h8."""
         self.assertEqual(check_policy("10.0.3.99", "10.0.3.40").action, PolicyAction.ALLOW)
 
     def test_unknown_valid_addresses_preserve_default_forwarding(self) -> None:
-        """未知但合法的 IPv4 不自动变成未授权拒绝，身份日志使用 None。"""
+        """Preserve default forwarding for valid unknown IPv4 identities and use None in identity
+        logging.
+        """
         decision = check_policy("192.0.2.1", "10.0.3.40")
         self.assertEqual(decision.action, PolicyAction.ALLOW)
         self.assertIsNone(decision.source_host)
@@ -66,11 +69,13 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(check_policy("10.0.3.31", "192.0.2.2").action, PolicyAction.ALLOW)
 
     def test_reverse_direction_is_not_an_extra_deny(self) -> None:
-        """Table 2 的源/目的有方向，不人为增加 h7 到 h6 的拒绝项。"""
+        """Preserve directional policy without adding an unsupported h7-to-h6 denial."""
         self.assertEqual(check_policy("10.0.3.40", "10.0.3.31").action, PolicyAction.ALLOW)
 
     def test_malformed_input_is_explicit_error(self) -> None:
-        """ARP/非 IPv4 数据不得被伪装成 IPv4 授权；控制器必须先分流协议。"""
+        """Reject malformed/non-IPv4 input and require protocol dispatch before IPv4
+        authorization.
+        """
         for value in (None, "ARP", "::1", "10.0.3.31/16", "10.0.999.1"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 check_policy(value, "10.0.3.40")
@@ -78,14 +83,16 @@ class PolicyTests(unittest.TestCase):
                 check_policy("10.0.3.31", value)
 
     def test_decision_is_immutable_and_deterministic(self) -> None:
-        """相同输入产生相同不可变结果，调用方不能修改共享决策动作。"""
+        """Return deterministic immutable decisions for identical inputs."""
         decision = check_policy("10.0.3.31", "10.0.3.40")
         self.assertEqual(decision, check_policy("10.0.3.31", "10.0.3.40"))
         with self.assertRaises(FrozenInstanceError):
             decision.action = PolicyAction.ALLOW
 
     def test_policy_import_does_not_load_network_libraries(self) -> None:
-        """干净子进程禁止 Ryu/Mininet 导入，核对纯策略依赖边界。"""
+        """Check the pure policy dependency boundary in a clean subprocess that forbids
+        Ryu/Mininet imports.
+        """
         code = """
 import builtins
 original = builtins.__import__

@@ -1,9 +1,9 @@
-"""验证 Task 1 的 Mininet 参数与生命周期，而不启动任何真实网络组件。
+"""Check Task 1 Mininet arguments and lifecycle without starting network components.
 
-依赖标准库 unittest/mock、子进程导入检查和 Codes.config/topology。
-FakeMininet 仅记录 API 调用和故障，不实现转发、协议或替代网络模拟器。
-
-RTM：T1-01..04及T1-05..09的构建前提；fake API不替代baseline pingall/协议/流表证据。
+Uses unittest/mock, subprocess import checks and Codes.config/topology. FakeMininet records
+API calls and failures without forwarding or protocol simulation. RTM: T1-01..04 and
+construction prerequisites for T1-05..09. API doubles do not replace baseline pingall,
+protocol or flow-table evidence.
 """
 
 from dataclasses import replace
@@ -20,26 +20,29 @@ from Codes import topology
 
 
 class FakeRemoteController:
-    """只作为 RemoteController 参数身份标记，不启动进程。"""
+    """Identify the injected RemoteController class without starting a process."""
 
 
 class FakeSwitch:
-    """只作为 OVSSwitch 参数身份标记，不创建交换机。"""
+    """Identify the injected OVSSwitch class without creating a switch."""
 
 
 class FakeHost:
-    """只作为 Host 参数身份标记，不创建命名空间。"""
+    """Identify the injected Host class without creating a namespace."""
 
 
 class FakeMininet:
-    """API 调用记录器；calls 保存顺序，failures 用于注入指定阶段的异常。
+    """Record API calls in order and inject configured failures.
 
-    hosts/switches/controllers 仅保存名称对象，供 start_network 的清单检查使用。
-    公开方法只记录输入并返回假对象/None，注入异常原样抛出，没有系统副作用。
+    hosts, switches and controllers contain named fixture objects for start_network inventory
+    checks. Methods record input and return fake objects or None, propagating injected
+    exceptions without system effects.
     """
 
     def __init__(self) -> None:
-        """建立空记录和假清单，避免触及真实 Mininet 依赖。"""
+        """Initialize empty call records and fixture inventories without real Mininet
+        dependencies.
+        """
         self.calls = []
         self.failures = {}
         self.hosts = []
@@ -47,58 +50,60 @@ class FakeMininet:
         self.controllers = []
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> None:
-        """先记录调用再触发异常，以便断言失败路径确实尝试过清理。"""
+        """Record a call before injecting failure so cleanup attempts remain observable."""
         self.calls.append((method, args, kwargs))
         if method in self.failures:
             raise self.failures[method]
 
     def addController(self, name: str, **params: Any) -> SimpleNamespace:
-        """记录控制器 name/params 并返回假节点；按 failures 注入错误。"""
+        """Record controller name/parameters and return a fake node or inject a configured error."""
         self._record("addController", name, **params)
         node = SimpleNamespace(name=name)
         self.controllers.append(node)
         return node
 
     def addSwitch(self, name: str, **params: Any) -> SimpleNamespace:
-        """记录交换机 name/params 并返回假节点，不执行 OVS 命令。"""
+        """Record switch name/parameters and return a fake node without OVS commands."""
         self._record("addSwitch", name, **params)
         node = SimpleNamespace(name=name)
         self.switches.append(node)
         return node
 
     def addHost(self, name: str, **params: Any) -> SimpleNamespace:
-        """记录主机 name/params 并返回假节点，不创建接口或命名空间。"""
+        """Record host name/parameters and return a fake node without interfaces or namespaces."""
         self._record("addHost", name, **params)
         node = SimpleNamespace(name=name)
         self.hosts.append(node)
         return node
 
     def addLink(self, node1: str, node2: str, **ports: Any) -> None:
-        """记录两个端点及端口，返回 None，不创建链路。"""
+        """Record link endpoints and ports without creating links; return None."""
         self._record("addLink", node1, node2, **ports)
 
     def build(self) -> None:
-        """记录 build，返回 None；可以注入构建异常，无网络副作用。"""
+        """Record build or inject construction failure without network effects."""
         self._record("build")
 
     def start(self) -> None:
-        """记录 start，返回 None；可以注入启动异常，不启动任何进程。"""
+        """Record start or inject startup failure without launching processes."""
         self._record("start")
 
     def stop(self) -> None:
-        """记录 stop，返回 None；可以注入清理异常，不执行系统清理命令。"""
+        """Record stop or inject cleanup failure without system cleanup commands."""
         self._record("stop")
 
 
 class TopologyTests(unittest.TestCase):
-    """以 fake 和 mock 验证构建/启动/清理边界；不把本地通过称作网络通过。
+    """Check construction, startup and cleanup boundaries with fakes and mocks rather than
+    network acceptance.
 
-    每个测试返回 None，断言不满足时报告失败。net/factory/dependencies 是独立夹具，
-    所有 mock 均在上下文结束后恢复，子进程也只执行阻断 Mininet 的导入检查。
+    Tests return None and report assertion failures. net, factory and dependencies are
+    independent fixtures; mock contexts restore state. Subprocesses only check imports with
+    Mininet blocked.
     """
 
     def setUp(self) -> None:
-        """每个测试创建新的调用记录器和注入依赖，返回 None，无真实网络副作用。"""
+        """Create a fresh recorder and injected dependencies without real network effects."""
         self.net = FakeMininet()
         self.factory = Mock(return_value=self.net)
         self.dependencies = topology.TopologyDependencies(
@@ -106,15 +111,15 @@ class TopologyTests(unittest.TestCase):
         )
 
     def _build(self) -> FakeMininet:
-        """通过注入依赖调用真实构建逻辑，返回该 fake 网络。"""
+        """Invoke real construction with injected dependencies and return the fake network."""
         return topology.build_network(dependencies=self.dependencies)
 
     def _calls(self, method: str) -> list:
-        """从记录中选取一个 API 的调用，供参数和次数断言使用。"""
+        """Select calls to one API for argument and count assertions."""
         return [(args, kwargs) for name, args, kwargs in self.net.calls if name == method]
 
     def test_modules_import_with_mininet_blocked(self) -> None:
-        """在干净子进程阻断所有 Mininet/Ryu 导入，验证 Windows 模块导入独立性。"""
+        """Block Mininet/Ryu imports in a clean subprocess to check Windows import independence."""
         guard = """
 import builtins
 original_import = builtins.__import__
@@ -126,7 +131,7 @@ def blocked(name: str, *args, **kwargs) -> object:
 builtins.__import__ = blocked
 """
         root = Path(__file__).resolve().parents[1]
-        # 两种 cwd 分别模拟 package 导入与直接脚本所在目录，不运行 main。
+        # The two working directories represent package import and direct-script location; neither runs main.
         for directory, imports in (
             (root, "import Codes.config\nimport Codes.topology\n"),
             (root / "Codes", "import config\nimport topology\n"),
@@ -139,7 +144,7 @@ builtins.__import__ = blocked
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_factory_injection_and_no_automatic_start(self) -> None:
-        """网络必须 build=False 创建并单独 build，不能构造时或返回前自动启动。"""
+        """Require build=False construction followed by explicit build without automatic startup."""
         with patch.object(topology, "_load_dependencies", side_effect=AssertionError("real import")):
             self.assertIs(self._build(), self.net)
         self.factory.assert_called_once_with(
@@ -150,14 +155,16 @@ builtins.__import__ = blocked
         self.assertEqual(self._calls("stop"), [])
 
     def test_controller_registration(self) -> None:
-        """核对 Fig.1 的 c0 端点，并确认传入的是注入的 RemoteController 类。"""
+        """Check the Figure 1 c0 endpoint and injected RemoteController class."""
         self._build()
         self.assertEqual(self._calls("addController"), [
             (("c0",), {"controller": FakeRemoteController, "ip": "127.0.0.1", "port": 6633})
         ])
 
     def test_switch_creation_dpid_and_protocol(self) -> None:
-        """核对三个交换机、确定性 DPID 和 OpenFlow13 参数，不依赖 API 默认值。"""
+        """Check three switches, deterministic DPIDs and OpenFlow13 without API-default
+        assumptions.
+        """
         self._build()
         self.assertEqual(self._calls("addSwitch"), [
             (("s1",), {"cls": FakeSwitch, "dpid": "0000000000000001", "protocols": "OpenFlow13"}),
@@ -166,7 +173,7 @@ builtins.__import__ = blocked
         ])
 
     def test_hosts_forward_exact_pdf_addresses(self) -> None:
-        """预期数据独立取自 Table 1，验证所有 IP/MAC 原样交给 Mininet。"""
+        """Verify exact IP/MAC arguments against independent Table 1 expectations."""
         self._build()
         expected = [
             ("h1", "10.0.1.11/16", "00:00:00:00:01:11"),
@@ -183,7 +190,9 @@ builtins.__import__ = blocked
         ])
 
     def test_links_forward_exact_ports_and_order(self) -> None:
-        """核对十条链路及已冻结端口表；主机侧参数必须省略而非传 None。"""
+        """Check all ten links and frozen switch ports while omitting host port arguments rather
+        than passing None.
+        """
         self._build()
         self.assertEqual(self._calls("addLink"), [
             (("s1", "s2"), {"port1": 1, "port2": 1}),
@@ -195,7 +204,9 @@ builtins.__import__ = blocked
         ])
 
     def test_adapter_reads_supplied_configuration(self) -> None:
-        """合成配置仅用于单测，证明 topology.py 没有藏着另一份地址或端口常量。"""
+        """Use a synthetic configuration to detect hidden duplicate address or port constants in
+        topology.py.
+        """
         config = replace(
             NETWORK_CONFIG,
             hosts=(replace(NETWORK_CONFIG.hosts[0], ip="10.0.1.111/16"),) + NETWORK_CONFIG.hosts[1:],
@@ -209,7 +220,9 @@ builtins.__import__ = blocked
         self.assertEqual(self._calls("addController")[0][1]["port"], 6644)
 
     def test_host_first_link_omits_host_port(self) -> None:
-        """反向声明同一主机链路时，交换机端用 port2，host 端仍由 Mininet 分配。"""
+        """Use port2 for a reversed switch endpoint while leaving host port allocation to
+        Mininet.
+        """
         link = NETWORK_CONFIG.links[2]
         reversed_link = replace(
             link, node1=link.node2, node2=link.node1,
@@ -223,7 +236,7 @@ builtins.__import__ = blocked
         self.assertEqual(self._calls("addLink")[2], (("h1", "s1"), {"port2": 2}))
 
     def test_validation_precedes_import_and_allocation(self) -> None:
-        """无效配置必须在依赖加载和资源分配前失败。"""
+        """Reject invalid configuration before dependency loading or resource allocation."""
         with patch.object(topology, "_load_dependencies") as loader:
             with self.assertRaises(ValueError):
                 topology.build_network(replace(NETWORK_CONFIG, openflow_protocol="OpenFlow10"))
@@ -231,7 +244,7 @@ builtins.__import__ = blocked
         self.factory.assert_not_called()
 
     def test_lazy_dependency_loading_with_fake_modules(self) -> None:
-        """验证延迟加载映射，但 sys.modules 中全为 fake，不接触真实 Mininet。"""
+        """Check lazy dependency mappings using only fake sys.modules entries."""
         net_module, node_module = ModuleType("mininet.net"), ModuleType("mininet.node")
         net_module.Mininet = self.factory
         node_module.RemoteController = FakeRemoteController
@@ -244,7 +257,9 @@ builtins.__import__ = blocked
         self.assertEqual(self._calls("addController")[0][1]["controller"], FakeRemoteController)
 
     def test_missing_dependencies_are_reported_without_allocation(self) -> None:
-        """主动注入 ImportError，检查缺依赖诊断与异常链，不尝试真实安装/运行。"""
+        """Inject ImportError to check diagnostics and exception chaining without installing or
+        running dependencies.
+        """
         error = ImportError("injected missing Mininet")
         with patch("builtins.__import__", side_effect=error):
             with self.assertRaisesRegex(RuntimeError, "Mininet.*不可用") as caught:
@@ -253,7 +268,7 @@ builtins.__import__ = blocked
         self.factory.assert_not_called()
 
     def test_constructor_failure_is_preserved(self) -> None:
-        """工厂尚未返回句柄时只能传播原始错误，不能伪称清理了未知资源。"""
+        """Propagate the original factory error when no resource handle was returned."""
         error = OSError("constructor failed")
         self.factory.side_effect = error
         with self.assertRaises(OSError) as caught:
@@ -262,7 +277,9 @@ builtins.__import__ = blocked
         self.assertEqual(self._calls("stop"), [])
 
     def test_partial_build_failures_stop_once(self) -> None:
-        """覆盖每个资源创建阶段和 build 的异常，原始异常身份不应被包装替换。"""
+        """Stop once after each resource/build failure and preserve the original exception
+        object.
+        """
         for method in ("addController", "addSwitch", "addHost", "addLink", "build"):
             with self.subTest(method=method):
                 self.net = FakeMininet()
@@ -275,7 +292,7 @@ builtins.__import__ = blocked
                 self.assertEqual(len(self._calls("stop")), 1)
 
     def test_build_cleanup_error_does_not_hide_original(self) -> None:
-        """构建与清理同时失败时，记录清理异常，继续传播先发生的错误。"""
+        """Log secondary cleanup failure while propagating the original construction error."""
         original = RuntimeError("build failed")
         self.net.failures.update(build=original, stop=OSError("cleanup failed"))
         with self.assertLogs(topology.LOGGER, level="ERROR") as logged:
@@ -285,14 +302,18 @@ builtins.__import__ = blocked
         self.assertIn("cleanup failed", "\n".join(logged.output))
 
     def test_start_checks_expected_inventory(self) -> None:
-        """start 成功只表示假 API 返回且对象清单匹配，不表示 OpenFlow 已连接。"""
+        """Treat successful fake start and matching inventory separately from real OpenFlow
+        readiness.
+        """
         self._build()
         self.assertIsNone(topology.start_network(self.net))
         self.assertEqual(len(self._calls("start")), 1)
         self.assertEqual(self._calls("stop"), [])
 
     def test_missing_or_extra_inventory_triggers_cleanup(self) -> None:
-        """分别验证三类清单的缺失，以及名称重复/额外对象，不只检查总数量。"""
+        """Check missing, duplicate and extra names in all three inventories rather than totals
+        alone.
+        """
         for attribute, alteration in (
             ("hosts", "missing"), ("switches", "missing"), ("controllers", "missing"),
             ("hosts", "duplicate"), ("switches", "extra"),
@@ -313,7 +334,9 @@ builtins.__import__ = blocked
                 self.assertEqual(len(self._calls("stop")), 1)
 
     def test_start_failure_preserves_original_and_stops(self) -> None:
-        """底层 start 异常原样传播，并尝试一次清理部分启动的网络。"""
+        """Propagate the original start error and attempt cleanup of the partially started
+        network once.
+        """
         self._build()
         original = OSError("startup failed")
         self.net.failures["start"] = original
@@ -323,7 +346,7 @@ builtins.__import__ = blocked
         self.assertEqual(len(self._calls("stop")), 1)
 
     def test_start_cleanup_error_preserves_original(self) -> None:
-        """启动与 stop 同时失败，二次错误只写日志，不掩盖启动诊断。"""
+        """Log secondary stop failure without obscuring the original startup diagnosis."""
         self._build()
         original = OSError("startup failed")
         self.net.failures.update(start=original, stop=RuntimeError("stop failed"))
@@ -333,7 +356,7 @@ builtins.__import__ = blocked
         self.assertIs(caught.exception, original)
 
     def test_interrupt_also_cleans_partial_start(self) -> None:
-        """注入 KeyboardInterrupt 而非真实键盘输入，验证中断也不能漏掉清理。"""
+        """Inject KeyboardInterrupt to verify partial-start cleanup without real keyboard input."""
         self._build()
         original = KeyboardInterrupt()
         self.net.failures["start"] = original
@@ -343,14 +366,14 @@ builtins.__import__ = blocked
         self.assertEqual(len(self._calls("stop")), 1)
 
     def test_stop_success_is_idempotent(self) -> None:
-        """成功停止后再进入 finally 清理，不应重复调用底层 stop。"""
+        """Avoid repeating the underlying stop after successful cleanup."""
         self._build()
         topology.stop_network(self.net)
         topology.stop_network(self.net)
         self.assertEqual(len(self._calls("stop")), 1)
 
     def test_stop_failure_is_not_suppressed_or_retried(self) -> None:
-        """正常路径 stop 错误向调用者传播；重复调用仍报告错误而非伪称成功。"""
+        """Propagate stop errors and keep repeated calls failed rather than claiming success."""
         self._build()
         original = OSError("stop failed")
         self.net.failures["stop"] = original
@@ -361,7 +384,7 @@ builtins.__import__ = blocked
         self.assertEqual(len(self._calls("stop")), 1)
 
     def test_start_rejects_unowned_or_stopped_network(self) -> None:
-        """拒绝无配置归属或已清理的对象，防止重用已销毁的接口。"""
+        """Reject unowned or already stopped networks to prevent reuse of destroyed interfaces."""
         with self.assertRaisesRegex(ValueError, "build_network"):
             topology.start_network(self.net)
         self._build()
@@ -371,8 +394,8 @@ builtins.__import__ = blocked
         self.assertEqual(self._calls("start"), [])
 
     def test_main_lifecycle_order_without_real_cli(self) -> None:
-        """main 必须按 build/start/CLI/stop 顺序运行；CLI 边界完全替换为记录器。"""
-        # 保存真实函数后再 patch 主入口，确保构建本身仍被实际执行且不会递归 mock。
+        """Require build/start/CLI/stop order with the CLI replaced by a recorder."""
+        # Save the real constructor before patching the entry point so construction executes without recursive mocking.
         original_build = topology.build_network
         with patch.object(topology, "build_network", side_effect=lambda: original_build(
             dependencies=self.dependencies
@@ -382,7 +405,7 @@ builtins.__import__ = blocked
         self.assertEqual(methods[-4:], ["build", "start", "cli", "stop"])
 
     def test_main_cli_error_and_cleanup_error_keep_original(self) -> None:
-        """CLI 错误仍应进入 finally，且清理错误不能取代 CLI 错误。"""
+        """Run finally after CLI failure and preserve that error if cleanup also fails."""
         net = self._build()
         original = RuntimeError("CLI failed")
         net.failures["stop"] = OSError("cleanup failed")
@@ -395,7 +418,7 @@ builtins.__import__ = blocked
         self.assertEqual(len(self._calls("stop")), 1)
 
     def test_main_start_failure_does_not_repeat_stop(self) -> None:
-        """start 自身已处理清理，main 的 finally 不应再销毁一次或进入 CLI。"""
+        """Avoid repeated stop or CLI entry after start has already handled its failure."""
         net = self._build()
         original = RuntimeError("start failed")
         net.failures.update(start=original, stop=OSError("cleanup failed"))
@@ -409,7 +432,9 @@ builtins.__import__ = blocked
         self.assertEqual(len(self._calls("stop")), 1)
 
     def test_main_build_failure_never_starts_or_runs_cli(self) -> None:
-        """没有返回句柄的构建失败由 build_network 负责，main 不操作虚构网络。"""
+        """Leave handle-free construction failure to build_network without operating on an
+        invented network.
+        """
         original = RuntimeError("build failed")
         with patch.object(topology, "build_network", side_effect=original), \
              patch.object(topology, "start_network") as start, \
@@ -423,7 +448,7 @@ builtins.__import__ = blocked
         stop.assert_not_called()
 
     def test_main_normal_cleanup_failure_is_visible(self) -> None:
-        """无先前异常时不能只记录 stop 错误并返回成功状态。"""
+        """Expose ordinary stop failure instead of logging it and returning success."""
         net = self._build()
         original = OSError("stop failed")
         net.failures["stop"] = original
@@ -434,7 +459,9 @@ builtins.__import__ = blocked
         self.assertIs(caught.exception, original)
 
     def test_cli_is_loaded_lazily_using_fake_module(self) -> None:
-        """直接验证 CLI 适配边界；注入的 CLI 只是 Mock，绝不打开真实交互界面。"""
+        """Check lazy CLI adaptation with an injected Mock rather than opening an interactive
+        interface.
+        """
         module = ModuleType("mininet.cli")
         module.CLI = Mock()
         with patch.dict(sys.modules, {"mininet": ModuleType("mininet"), "mininet.cli": module}):

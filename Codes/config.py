@@ -1,10 +1,11 @@
-"""网络配置的唯一来源，供 topology.py、policy.py 和 controller.py 使用。
+"""Provide the shared network configuration for topology, policy and controller code.
 
-仅依赖 dataclasses、ipaddress 等 Python 标准库，可在 Windows 独立验证。
-主机取自 PDF p.1 Table 1，连线与控制器取自 p.2 Fig.1；Task 2 仅追加主机身份策略、
-流表优先级和超时；Task 3 追加流量/服务器/监控设置。不改变 Phase 1 配置，
-Task 4 追加 IDSConfig 初始工程值；Task 5 追加经过校验的 ExperimentConfig 编排参数。
-测试使用独立转录的原文数据核对本模块，避免自证。
+Only standard-library modules such as dataclasses and ipaddress are required, so the
+configuration can be checked on Windows. Hosts follow PDF p.1 Table 1; links and the
+controller follow p.2 Fig.1. Task 2 adds identity policies, priorities and timeouts without
+changing the topology. Task 3 adds traffic/server/monitor settings, Task 4 adds engineering
+IDS defaults, and Task 5 adds validated orchestration parameters. Tests compare against
+independently transcribed coursework data.
 """
 
 from dataclasses import dataclass
@@ -16,9 +17,10 @@ from typing import Iterable, Optional, Tuple
 
 @dataclass(frozen=True)
 class HostConfig:
-    """主机配置：ip 保留 CIDR 前缀，attached_switch 供连线校验使用。
+    """Describe a host, retaining its CIDR prefix and declared access switch.
 
-    topology.py 将 name、ip 和 mac 原样传给 Mininet，不从主机名称推导地址。
+    topology.py passes name, ip and mac directly to Mininet; it does not infer addresses from
+    host names. attached_switch also supports link validation.
     """
 
     name: str
@@ -29,9 +31,10 @@ class HostConfig:
 
 @dataclass(frozen=True)
 class SwitchConfig:
-    """交换机身份，供 topology.py 传给 OVSSwitch。
+    """Describe an OVSSwitch identity used by topology.py.
 
-    name 对应 Fig.1，dpid 是无分隔符的 16 位小写十六进制串。
+    name follows Fig.1; dpid is a 16-character lowercase hexadecimal string without
+    separators.
     """
 
     name: str
@@ -40,9 +43,10 @@ class SwitchConfig:
 
 @dataclass(frozen=True)
 class LinkConfig:
-    """一条无向数据链路及两端端口；主机端为 None，交换机端为正整数。
+    """Describe an undirected data link and its endpoint ports.
 
-    topology.py 仅传入明确指定的端口，让 Mininet 正常分配主机接口编号。
+    Host ports are None; switch ports are positive integers. topology.py passes only explicit
+    ports so Mininet can assign host interface numbers normally.
     """
 
     node1: str
@@ -53,9 +57,9 @@ class LinkConfig:
 
 @dataclass(frozen=True)
 class ControllerConfig:
-    """topology.py 注册 RemoteController 所需的 name、裸 IPv4 和 TCP port。
+    """Supply the name, bare IPv4 address and TCP port for a RemoteController.
 
-    只描述外部端点，不拥有或启动 Ryu 进程。
+    This configuration describes an external endpoint; it neither owns nor starts Ryu.
     """
 
     name: str
@@ -65,10 +69,11 @@ class ControllerConfig:
 
 @dataclass(frozen=True)
 class NetworkConfig:
-    """topology.py 的完整 Task 1 输入；tuple 与 frozen 成员保持配置不可变。
+    """Collect the complete Task 1 input consumed by topology.py.
 
-    hosts/switches/links 保存声明顺序，controller 为外部 Ryu 端点，
-    openflow_protocol 使用 Mininet OVSSwitch 的协议字符串表示。
+    Tuples and frozen member records keep the configuration immutable. Host, switch and link
+    declaration order is retained. controller describes external Ryu, while openflow_protocol
+    uses the Mininet OVSSwitch protocol name.
     """
 
     hosts: Tuple[HostConfig, ...]
@@ -78,7 +83,7 @@ class NetworkConfig:
     openflow_protocol: str
 
 
-# T1-02/T1-03：PDF p.1 Table 1 与 p.2 Fig.1 是地址和连接关系的原始依据。
+# T1-02/T1-03: addresses and links come from PDF p.1 Table 1 and p.2 Fig.1.
 NETWORK_CONFIG: NetworkConfig = NetworkConfig(
     hosts=(
         HostConfig("h1", "10.0.1.11/16", "00:00:00:00:01:11", "s1"),
@@ -90,13 +95,13 @@ NETWORK_CONFIG: NetworkConfig = NetworkConfig(
         HostConfig("h7", "10.0.3.40/16", "00:00:00:00:03:20", "s3"),
         HostConfig("h8", "10.0.3.99/16", "00:00:00:00:03:99", "s3"),
     ),
-    # PDF 未指定 DPID；1/2/3 的固定编码是工程选择，不能当作原文要求。
+    # DPIDs 1/2/3 are an engineering choice; the PDF does not prescribe them.
     switches=(
         SwitchConfig("s1", "0000000000000001"),
         SwitchConfig("s2", "0000000000000002"),
         SwitchConfig("s3", "0000000000000003"),
     ),
-    # 保持 Fig.1 的链路集合；各交换机按本声明顺序独立从端口 1 递增编号。
+    # Preserve Fig.1 links; switch port numbering follows this declaration order.
     links=(
         LinkConfig("s1", "s2", 1, 1),
         LinkConfig("s2", "s3", 2, 1),
@@ -110,12 +115,12 @@ NETWORK_CONFIG: NetworkConfig = NetworkConfig(
         LinkConfig("s3", "h8", 4),
     ),
     controller=ControllerConfig("c0", "127.0.0.1", 6633),
-    openflow_protocol="OpenFlow13",  # T1-04，PDF p.2 Task 1 item 3。
+    openflow_protocol="OpenFlow13",  # T1-04: PDF p.2 Task 1 item 3.
 )
 
 
 def _check_unique(values: Iterable[str], label: str) -> None:
-    """检查多个身份字段的唯一性，错误中保留重复值以便定位配置问题。"""
+    """Reject duplicate identity values, including the repeated value in the error."""
     seen = set()
     for value in values:
         if value in seen:
@@ -124,12 +129,12 @@ def _check_unique(values: Iterable[str], label: str) -> None:
 
 
 def validate_network_config(config: NetworkConfig = NETWORK_CONFIG) -> None:
-    """纯 Python 校验网络配置，不创建任何网络资源。
+    """Validate a NetworkConfig without creating network resources.
 
-    参数: config 为 NetworkConfig，主机 ip 必须带 IPv4 CIDR 前缀。
-    返回: None，表示结构、地址、关联关系和端口均有效。
-    异常: ValueError，包含无效字段、重复标识或错误链路的信息。
-    副作用: 无；不导入 Mininet/Ryu，不修改输入，也不验证真实连通性。
+    Host IP values must retain their IPv4 CIDR prefix. Return None when identities, links,
+    addresses and ports are valid; otherwise raise ValueError identifying the invalid or
+    duplicate field. Do not import Mininet/Ryu, mutate the input or claim that real
+    connectivity has been verified.
     """
     if not isinstance(config, NetworkConfig):
         raise ValueError("config 必须是 NetworkConfig")
@@ -152,7 +157,7 @@ def validate_network_config(config: NetworkConfig = NETWORK_CONFIG) -> None:
             raise ValueError(f"节点名称必须是非空且不含空白的字符串: {name!r}")
     _check_unique(host_names, "主机名称")
     _check_unique(switch_names, "交换机名称")
-    # Mininet 的 nameToNode 是共享命名空间，跨角色重名同样不允许。
+    # Mininet shares nameToNode across roles, so cross-role name collisions are invalid.
     _check_unique(all_names, "节点名称")
 
     addresses = []
@@ -202,7 +207,7 @@ def validate_network_config(config: NetworkConfig = NETWORK_CONFIG) -> None:
                 raise ValueError(f"链路端点未知: {node!r}")
         if link.node1 == link.node2:
             raise ValueError(f"不允许自环链路: {link.node1}")
-        # 无向边反向声明也属于重复，不能仅比较声明顺序。
+        # A reversed declaration is still a duplicate undirected link.
         edge = frozenset((link.node1, link.node2))
         if edge in seen_links:
             raise ValueError(f"重复链路: {link.node1} -- {link.node2}")
@@ -212,7 +217,7 @@ def validate_network_config(config: NetworkConfig = NETWORK_CONFIG) -> None:
             (link.node2, link.node1, link.node2_port),
         ):
             if node in switch_names:
-                # bool 是 int 子类，但不能用 True 冒充交换机端口 1。
+                # bool subclasses int, but True must not masquerade as switch port 1.
                 if type(port) is not int or port <= 0:
                     raise ValueError(f"{node} 的交换机端口必须是正整数: {port!r}")
                 if (node, port) in used_ports:
@@ -228,12 +233,12 @@ def validate_network_config(config: NetworkConfig = NETWORK_CONFIG) -> None:
         raise ValueError(f"主机缺少接入链路: {sorted(set(host_names) - linked_hosts)}")
 
 
-# T2-06/07/08，PDF p.3 Table 2：规则引用主机身份，IP 仍只存在于 NETWORK_CONFIG。
+# T2-06/07/08, PDF p.3 Table 2: policies use host identities; IPs stay in NETWORK_CONFIG.
 PROTECTED_SERVER_HOST = "h7"
 SERVER_ALLOWED_HOSTS = ("h1", "h2", "h3", "h4", "h5")
 SERVER_DENIED_HOSTS = ("h6",)
 
-# T2-05，PDF p.3：5 秒是原文要求；优先级数值及 cookie 是工程选择。
+# T2-05, PDF p.3 requires idle5; priority and cookie values are engineering choices.
 DYNAMIC_IDLE_TIMEOUT = 5
 TABLE_MISS_PRIORITY = 0
 FORWARDING_PRIORITY = 10
@@ -247,10 +252,12 @@ FLOW_TABLE_ID = 0
 
 @dataclass(frozen=True)
 class TrafficSettings:
-    """Task 3 工程默认值，非PDF测量值；不改变既有数值或安全实验参数。
+    """Hold Task 3 engineering defaults, not measured or course-prescribed rates.
 
-    packet_rate_pps为ICMP目标包/s、普通TCP目标数据段/s（TCP_INFO独立测量）；
-    connection_rate_per_s仅用于不同五元组连接尝试/s，不能混作实际段数或消息数。
+    packet_rate_pps denotes ICMP packets/s or normal TCP target logical data segments/s, with
+    TCP_INFO measuring the latter independently. connection_rate_per_s counts distinct
+    five-tuple connection attempts, not segments or application messages. These settings do
+    not replace the separate security-experiment parameters.
     """
 
     packet_rate_pps: float = 10.0
@@ -264,7 +271,7 @@ class TrafficSettings:
 
 @dataclass(frozen=True)
 class ServerSettings:
-    """h7 的标准库 TCP 服务参数；行分帧保证一次应用消息对应一次响应。"""
+    """Configure the standard-library h7 TCP service and its line-framed responses."""
 
     port: int = 5001
     socket_timeout_s: float = 1.0
@@ -275,7 +282,7 @@ class ServerSettings:
 
 @dataclass(frozen=True)
 class MonitoringSettings:
-    """轮询/截止时间和输出名是工程选择；Task 3 不定义 IDS 阈值。"""
+    """Hold engineering polling, deadline and output defaults; Task 3 defines no IDS threshold."""
 
     poll_interval_s: float = 2.0
     reply_timeout_s: float = 1.0
@@ -290,9 +297,10 @@ MONITORING_SETTINGS = MonitoringSettings()
 
 
 def host_ip(name: str) -> str:
-    """按主机 name 返回集中配置的裸 IPv4 str（T1-03）；未知名称抛 ValueError。
+    """Return the configured bare IPv4 string for a host name (T1-03).
 
-    不修改配置，不查询实际主机地址，无网络或文件副作用。
+    Raise ValueError for an unknown name. Do not mutate configuration, query the live host or
+    perform network/file I/O.
     """
     for host in NETWORK_CONFIG.hosts:
         if host.name == name:
@@ -300,7 +308,7 @@ def host_ip(name: str) -> str:
     raise ValueError(f"未知主机: {name}")
 
 
-# Task 4 cookie 的低 8 位表示角色，高位区分会话/generation；MAC 移动仅删转发角色。
+# Task 4 cookies encode role in the low 8 bits and session/generation above; MAC moves delete only forwarding roles.
 COOKIE_ROLE_MASK = 0xFF
 COOKIE_GENERATION_SHIFT = 8
 COOKIE_SESSION_SHIFT = 32
@@ -313,9 +321,11 @@ TCP_PROTOCOL = 6
 
 @dataclass(frozen=True)
 class IDSConfig:
-    """Task 4 初始工程参数（PDF pp.4-5），不是课程指定值，尚未 Ubuntu 校准。
+    """Hold Task 4 engineering settings rather than coursework-mandated values (PDF pp.4-5).
 
-    低/高速为 connections/s，不替换 Task 3 包速率；实际移除可能先由 idle5 触发。
+    Controlled native validation is recorded separately. Low/high rates are connections/s and
+    do not replace Task 3 packet rates. idle_timeout=5 may remove mitigation before its hard
+    timeout expires.
     """
 
     monitoring_interval_s: float = 5.0
@@ -328,7 +338,7 @@ class IDSConfig:
     target_protocol: int = TCP_PROTOCOL
 
     def __post_init__(self) -> None:
-        """纯校验有限参数/主机/TCP；非法值抛 ValueError，无网络或文件副作用。"""
+        """Validate finite parameters, configured hosts and TCP; raise ValueError without I/O."""
         positive = (self.monitoring_interval_s, self.low_rate_connections_per_s, self.high_rate_connections_per_s)
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in positive):
             raise ValueError("IDS interval/traffic rates 必须为有限正数")
@@ -350,9 +360,11 @@ IDS_SETTINGS = IDSConfig()
 
 @dataclass(frozen=True)
 class ExperimentConfig:
-    """Task 5 编排初始参数；五次是原文 p.5 要求，其余默认值尚待 Ubuntu 校准。
+    """Hold Task 5 orchestration defaults; five runs are required by PDF p.5.
 
-    IDS 窗口与 OpenFlow poll 分开；不在配置构造时启动进程/网络或写结果。
+    Other values are engineering settings whose native validation is recorded separately. IDS
+    windows and OpenFlow polling remain distinct. Construction starts no processes or networks
+    and writes no results.
     """
 
     runs: int = 5
@@ -374,7 +386,9 @@ class ExperimentConfig:
     payload_size: int = TRAFFIC_SETTINGS.payload_size
 
     def __post_init__(self) -> None:
-        """纯校验正数、样本数和速率关系；非法值抛 ValueError，无运行副作用。"""
+        """Reject invalid durations, rates, sample counts or rate ordering with ValueError;
+        perform no I/O.
+        """
         positive = (self.startup_timeout_s, self.event_poll_s, self.ids_interval_s, self.poll_interval_s,
                     self.high_duration_s, self.low_duration_s, self.normal_duration_s, self.probe_duration_s,
                     self.rtt_duration_s, self.icmp_rate_pps, self.normal_rate_pps,

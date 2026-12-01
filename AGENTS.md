@@ -3,21 +3,20 @@
 ## Authority and current boundary
 
 Repository: `D:\Campus\CSI201_CW2`; GitHub: `userzsy/CSI201_CW2`.
-Current authorized scope: **Phase 11 final coursework code audit and code freeze**,
-approved2026-12-01, baseline aefad28d1146628c20e832cdeb8b008725db7f50.
-Use only CSI201_CW2_Ubuntu; preserve all305 existing test methods/assertions.
-Audit the original11-page PDF, all production/tests,94 RTM rows, Phase9/10 raw
-evidence and independently recalculate performance. Final guides/manifests/statistics,
-dual-environment regression, limited native smoke, commit/push, optional new final
-tag and CSI201_CW2_Final_Validated snapshot are authorized. The report evidence
-package at D:\Campus\CSI201_CW2_Report_Materials is also explicitly authorized;
-copy genuine originals with provenance, without writing the formal report.
-Keep production/tests and validated parameters unchanged unless a demonstrated
-core defect requires a minimal fix. Preserve all accepted measurement limitations.
-No installs/upgrades, original VM/OVA/snapshot modification, broad refactor,
-course topology/policy changes, formal report/video/ZIP or Learning Mall upload.
-Stop after Phase11 code freeze and evidence-package handoff; no automatic next work.
-See [Phase10 report](docs/phase10-performance-validation.md).
+Current authorized scope: **Phase 12 final compliance, English documentation and GitHub audit**,
+approved 2026-12-01, baseline 8b1b9ce17230e212d6055784ee1c0506b435843b.
+Use only CSI201_CW2_Ubuntu and preserve all 305 test methods/assertions.
+Translate and review explanatory comments/docstrings in all production and test
+modules. Preserve executable logic, runtime strings, CLI, schemas and validated
+parameters; verify per-file semantic AST equality. Audit the original 11-page PDF,
+94 RTM rows, genuine Phase9/10 evidence and submission dependencies. Refresh guides,
+SHA manifests, source references and the authorized external Report Materials.
+Fresh dual-environment regression and limited native smoke, explicit commit/push,
+independent remote tree/blob checks, a new reviewed tag and optional
+CSI201_CW2_Final_Reviewed snapshot are authorized. Preserve cw2-code-final and all
+previous snapshots. Keep the repository Private. No installs/upgrades, unrelated
+refactoring, tuning, formal Report, Video, final ZIP or Learning Mall upload.
+Stop after Phase12 handoff; do not begin another phase automatically.
 Historical boundaries below are superseded only within this explicit approval.
 Never infer approval for the next phase from completion of the current one.
 
@@ -76,15 +75,12 @@ source conflicts rather than silently rewriting the coursework.
 
 ## Runtime and evidence safeguards for later approved phases
 
-All newly written or substantially modified Python code, including tests, must
-contain meaningful Chinese explanations from the start. Keep API names and
-standard English technical terms. Module docstrings explain responsibility,
-dependencies and module relationships; non-trivial classes explain purpose and
-important attributes; public function docstrings state parameters, return value,
-exceptions and side effects in a consistent format. Inline comments explain
-non-obvious decisions, source constraints, ports/DPIDs, injection and lifecycle
-failure behavior. Cite existing RTM IDs/PDF pages where useful. Avoid comments
-that merely repeat assignments. This rule applies to every later phase as well.
+All production and test explanatory comments/docstrings use clear, accurate English
+under the explicit Phase12 instruction, superseding the earlier Chinese-comment
+rule. This is a project quality requirement, not a PDF-mandated language ratio.
+Preserve useful parameter, return, exception, side-effect, lifecycle, measurement
+and RTM explanations. Runtime strings, CLI help, schemas and executable constants
+are not explanatory comments and must remain unchanged during translation.
 
 Task 1 baseline all-host `pingall` uses the permitted laboratory learning switch;
 Task 2 replaces it with the team's controller and intentionally blocks h6 to h7.

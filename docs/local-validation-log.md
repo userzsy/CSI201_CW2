@@ -1120,3 +1120,51 @@ Phase11 first new-guide CLI check failed on Mininet host-token expansion and
 py expression-only syntax. Docs/external harness corrected with quoted host
 arguments and px for import/assignment; production/tests unchanged. Failure and
 owned cleanup retained in Native_Smoke/Failed_Guide_Check_01; targeted rerun required.
+
+
+## Phase12 — 2026-12-01 final compliance and English documentation
+
+Baseline8b1b9ce17230e212d6055784ee1c0506b435843b. All23 Python files changed only
+in true docstrings/comment tokens:659 docstrings and59 comments are reviewed
+English; no remaining Chinese explanatory tokens. All23 Python3.8 semantic AST,
+runtime-string sequences, nonstring code tokens and protected directives PASS.
+All305 test methods/assertions preserved. Runtime Chinese constants194 unchanged.
+Exact before/after hashes, APIs/lines and statistics: external Phase12 Source_Audit.
+
+| Round | Environment | Outcome | Time | Original log under Phase12 Regression_Tests |
+|---|---|---|---:|---|
+| Current final | Windows Python3.12.14 |305/305 PASS, compileall PASS|2.989s|windows-final.log|
+| Deployment attempt01 | Ubuntu Python3.8.10 |304 PASS /1ERROR: transfer omitted README and3 docs; no source defect|0.814s|ubuntu-attempt01-missing-docs.log|
+| Current final after guarded document transfer | Ubuntu Python3.8.10 |305/305 PASS, compileall PASS|1.066s|ubuntu-final.log|
+
+Historical Phase11 final Windows2.963s/Ubuntu1.133s and earlier Windows3.287s are
+different rounds with their own preserved logs; they are not the Phase12 timings.
+
+Codes-only real smoke21d1a114-123f-4b0e-8c75-14219d2cd888 PASS:8 distinct Linux
+host namespaces,10 data links,3 connected Ryu/OF1.3 switches, actual OVS flow-table
+packet counters and dynamic idle5, ICMP2/2, normalTCP20 messages/20 measured
+TCP_INFO data segments, public controlled-connection CLI, manual server lifecycle.
+Owned cleanup PASS; disconnected legacy s1 definition restored. First external
+status probe failed on early OVS metadata observation; original attempt/cleanup
+retained in Failed_Check_01_OVS_Status. Bounded real status wait then passed.
+No production/test logic changes or repeated five-run performance experiments.
+
+Current OVS2.13.8/kernel5.15.0-139; historical Phase9 OVS2.13.5/kernel-46 and
+Phase10 OVS2.13.8/kernel-46 remain distinct. No software/security/SSH changes.
+Original Phase9/10 SHA manifests PASS; fresh Fraction/Decimal four-metric raw
+recomputation agrees and20 graphs reproduce. Pre-refresh materials362 hashes PASS.
+
+Source statistics: production4198physical/2830code/41comment-only/949docstring/
+378blank; tests4872physical/3339code/3comment-only/1022docstring/508blank.
+Tokenizer corrects the old heuristic's two executable multiline-string lines,
+explaining historical3337code/5comment-only without implying a logic change.
+Classes31+35; functions152+418 (nested/methods included); tests305 unchanged.
+
+94 original RTM requirement texts/page references retained; all individually
+reviewed. Formal Report T3-14/T4-16/T5-14/T5-15 remain pending. New guide/manifest,
+English audit and current Report Materials source lines/provenance are refreshed;
+original raw experimental files and historical source copies remain unchanged.
+Final commit/remote tree and blob integrity/tag/private/snapshot are externally
+recorded in Phase12 Environment/final-handoff.json to avoid self-reference.
+APPROVED WITH DOCUMENTED LIMITATIONS; stop after Phase12, no formal Report,
+Video, final ZIP or Learning Mall upload.

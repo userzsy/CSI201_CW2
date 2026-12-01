@@ -1,6 +1,6 @@
-"""Task 3 监控测试：统计夹具、CSV/SVG 全在临时目录，无 Ryu/OVS/真实流量。
-
-RTM：T3-06..12及T5-05/11；临时CSV/SVG只验证算法/格式，不能提交为实验数据。
+"""Test Task 3 monitoring with statistics fixtures and temporary CSV/SVG files, without Ryu, OVS
+or real traffic. RTM: T3-06..12 and T5-05/11. Fixture outputs verify algorithms and formats,
+not experimental results.
 """
 
 import csv
@@ -18,7 +18,7 @@ from test_controller import FakeDatapath, _load_controller
 
 
 def flow(**changes: object) -> SimpleNamespace:
-    """独立 flow fixture，提供 Ryu 记录所需字段，不模拟 OpenFlow 处理。"""
+    """Supply independent Ryu flow-record fields without simulating OpenFlow processing."""
     fields = dict(table_id=0,priority=10,cookie=1,match={'eth_type':2048,'ip_proto':6,'tcp_src':20000},
                   packet_count=10,byte_count=1000,duration_sec=3,duration_nsec=750000000,idle_timeout=5)
     fields.update(changes)
@@ -26,24 +26,28 @@ def flow(**changes: object) -> SimpleNamespace:
 
 
 def port(number: int, base: int = 100, duration: int = 3) -> SimpleNamespace:
-    """独立累积 port counter fixture，多个端口各自保留观测，不重复当网络 payload。"""
+    """Supply independent cumulative port counters, keeping observations separate from network
+    payload totals.
+    """
     return SimpleNamespace(port_no=number,rx_packets=base//10,tx_packets=base//20,rx_bytes=base,
                            tx_bytes=base*2,rx_errors=0,tx_errors=0,rx_dropped=0,tx_dropped=0,
                            duration_sec=duration,duration_nsec=0)
 
 
 class MonitoringTests(unittest.TestCase):
-    """完成/缺失/重置是不同状态；每项测试返回 None，断言失败时报告需求。"""
+    """Distinguish complete, missing and reset states through explicit assertions; tests return
+    None.
+    """
 
     def setUp(self) -> None:
-        """建立纯内存收集器和自动删除的临时输出目录。"""
+        """Create an in-memory collector and automatically removed output directory."""
         self.monitor = monitoring.Monitor(run_id='unit-fixture')
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
 
     def begin(self, start: float = 0, connected: tuple = (1,2,3)) -> None:
-        """开始一轮并为在线交换机登记不与旧周期重用的测试 XID。"""
+        """Start an interval and register nonreused test XIDs for connected switches."""
         self.monitor.begin_interval(connected,start)
         for dpid in connected:
             for kind,index in (('flow',1),('port',2)):
@@ -51,12 +55,14 @@ class MonitoringTests(unittest.TestCase):
 
     def receive(self, dpid: int, kind: str, records: list, more: bool = False,
                 offset: float = 0.5) -> bool:
-        """把统计记录交给真实收集器；最后一片采样时间明确可控。"""
+        """Feed records to the real collector with an explicitly controlled final-chunk
+        timestamp.
+        """
         xid = self.monitor.interval_id*100+dpid*10+(1 if kind=='flow' else 2)
         return self.monitor.receive(dpid,kind,xid,records,more,self.monitor.started+offset)
 
     def complete(self, start: float = 0, base: int = 100) -> dict:
-        """产生完整三交换机夹具，包含 table-miss 及两个实际 active entry。"""
+        """Build complete three-switch fixtures containing table-miss and two active entries."""
         self.begin(start)
         for dpid in (1,2,3):
             self.receive(dpid,'flow',[flow(priority=0,cookie=0,match={}),flow(),
@@ -65,7 +71,7 @@ class MonitoringTests(unittest.TestCase):
         return self.monitor.finalize(start+1,'2026-11-23T00:00:%02dZ'%int(start))
 
     def test_settings_validation_and_required_host_port_roster(self) -> None:
-        """配置 roster 独立于连接集合；端口从原拓扑推导，不在监控写第二份配置。"""
+        """Derive required host ports from central topology independently of current connections."""
         self.assertEqual(self.monitor.selected,{1:{2,3},2:{3,4,5},3:{2,3,4}})
         for changes in (dict(poll_interval_s=0),dict(reply_timeout_s=2),dict(reply_timeout_s=float('nan')),
                         dict(poll_interval_s=True)):
@@ -73,7 +79,9 @@ class MonitoringTests(unittest.TestCase):
                 monitoring.Monitor(replace(config.MONITORING_SETTINGS,**changes))
 
     def test_flow_fields_active_count_cumulative_sum_and_max_duration(self) -> None:
-        """table-miss 不计 active；保留每条 duration，汇总为最大值而非虚构平均/总时长。"""
+        """Exclude table-miss from active counts and preserve individual durations with a maximum
+        summary.
+        """
         batch = self.complete()
         rows = batch['flow_stats.csv']
         self.assertEqual(len(rows),9)
@@ -87,7 +95,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(rows[2]['rule_role'],'policy_drop')
 
     def test_priority_zero_non_table_miss_still_counts(self) -> None:
-        """不能只按 priority0 排除：cookie/match 不同的实际条目仍算 active。"""
+        """Count genuine priority-zero entries whose cookie or match differs from table-miss."""
         self.begin()
         self.receive(1,'flow',[flow(priority=0,cookie=99,match={'eth_type':2054})])
         self.receive(1,'port',[])
@@ -95,7 +103,9 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(batch['monitoring_intervals.csv'][0]['active_flows'],1)
 
     def test_empty_flow_snapshot_has_zero_entries_no_fake_duration(self) -> None:
-        """真实空回复可以是 active0；不能插入不存在的 flow duration 行。"""
+        """Allow a complete empty snapshot with zero active entries without inventing duration
+        rows.
+        """
         self.begin()
         self.receive(1,'flow',[])
         self.receive(1,'port',[])
@@ -106,7 +116,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(batch['flow_stats.csv'],[])
 
     def test_multipart_waits_for_last_chunk_and_matches_xid(self) -> None:
-        """分片只有最后一片完成；错 XID/DPID 不得污染当前周期。"""
+        """Complete multipart replies only at the last chunk and reject wrong XID/DPID."""
         self.begin()
         self.assertTrue(self.receive(1,'flow',[flow()],True))
         self.assertFalse(self.monitor.replies[(1,'flow')].complete)
@@ -118,7 +128,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(len(batch['flow_stats.csv']),2)
 
     def test_port_multipart_keeps_dpid_and_kind_separate(self) -> None:
-        """port 的多片也须完整，不能将同 DPID 的 flow 回复当作 port 完成。"""
+        """Keep multipart port replies separate from flow replies for the same DPID."""
         self.begin()
         self.receive(1,'port',[port(2)],True)
         self.receive(1,'flow',[flow()])
@@ -130,7 +140,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertTrue(all(row['switch_id']=='0000000000000001' for row in batch['port_stats.csv']))
 
     def test_partial_or_missing_reply_never_exports_completed_snapshot(self) -> None:
-        """flow 最后一片缺失时不写 partial rows，也不把缺失 active 当作 0。"""
+        """Withhold partial flow rows and preserve missing active counts instead of zero."""
         self.begin()
         self.receive(1,'flow',[flow()],True)
         self.receive(1,'port',[port(2)])
@@ -141,7 +151,9 @@ class MonitoringTests(unittest.TestCase):
         self.assertIsNone(row['active_flows'])
 
     def test_disconnected_required_switch_is_not_omitted(self) -> None:
-        """F-06：s2 轮询前断连仍在 required roster，不能声称完整两交换机总数。"""
+        """Check F-06: retain disconnected s2 in the required roster rather than reporting a
+        complete two-switch sum.
+        """
         self.begin(connected=(1,3))
         batch = self.monitor.finalize(1)
         self.assertEqual(len(batch['monitoring_intervals.csv']),3)
@@ -150,7 +162,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertIsNone(row['packet_count'])
 
     def test_late_old_interval_and_wrong_kind_replies_ignored(self) -> None:
-        """截止后到达的分片不会混入下一周期，即使 DPID 相同。"""
+        """Ignore late old-interval chunks even when the DPID matches the next interval."""
         self.begin()
         self.assertFalse(self.receive(1,'flow',[flow()],offset=1.1))
         self.monitor.finalize(1)
@@ -159,7 +171,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertFalse(self.monitor.receive(1,'port',211,[port(2)],False,2.5))
 
     def test_interval_lifecycle_and_duplicate_requests(self) -> None:
-        """并行周期/重复请求/提前 finalize 都失败，避免上下文被覆盖。"""
+        """Reject concurrent intervals, duplicate requests and premature finalization."""
         with self.assertRaises(RuntimeError):
             self.monitor.finalize(1)
         self.begin()
@@ -171,7 +183,9 @@ class MonitoringTests(unittest.TestCase):
             self.monitor.finalize(0.9)
 
     def test_first_sample_is_gap_then_rate_uses_deltas_and_elapsed(self) -> None:
-        """累积 100->300 bytes、间隔两秒，每端口应为 0.0008 Mbps，不用当前累计数。"""
+        """Treat the first sample as a gap, then compute 0.0008 Mbps per port from 100-to-300
+        bytes over two seconds.
+        """
         first, second = self.complete(0,100),self.complete(2,300)
         self.assertTrue(all(row['delta_rx_bytes'] is None for row in first['port_stats.csv']))
         for row in second['port_stats.csv']:
@@ -184,7 +198,9 @@ class MonitoringTests(unittest.TestCase):
         self.assertAlmostEqual(second_summary['host_ingress_mbps'],0.0016)
 
     def test_counter_decrease_and_duration_regression_are_reset(self) -> None:
-        """计数器下降或 duration 回退都不能解释为负流量/环绕后的巨大流量。"""
+        """Treat decreasing counters or regressing duration as reset rather than negative or
+        wrapped traffic.
+        """
         for base,duration in ((50,5),(500,1)):
             with self.subTest(base=base,duration=duration):
                 self.monitor = monitoring.Monitor(run_id='reset-fixture')
@@ -196,14 +212,14 @@ class MonitoringTests(unittest.TestCase):
                 self.assertIsNone(row['delta_rx_bytes'])
 
     def test_zero_delta_is_real_zero(self) -> None:
-        """连续相同 counters 是有效零流量，和首次/缺失的空值不同。"""
+        """Represent unchanged counters as valid zero traffic, distinct from missing baselines."""
         self.complete(0,100)
         second = self.complete(2,100)
         self.assertEqual(second['monitoring_intervals.csv'][0]['host_ingress_mbps'],0.0)
         self.assertTrue(all(r['delta_status']=='VALID' for r in second['port_stats.csv']))
 
     def test_missing_port_invalidates_whole_selected_scope(self) -> None:
-        """任一必需 host port 缺失都不能呈现部分总量为完整 switch host-ingress。"""
+        """Invalidate the selected host-ingress scope when any required host port is missing."""
         self.complete(0,100)
         self.begin(2)
         self.receive(1,'port',[port(2,300,5)])
@@ -213,7 +229,9 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual([r for r in following['port_stats.csv'] if r['switch_id'].endswith('1') and r['port_no']==3][0]['delta_status'],'FIRST_OR_GAP')
 
     def test_missing_port_reply_and_reconnect_clear_baseline(self) -> None:
-        """断连/缺失完整 port reply 后首次采样空缺，不跨缺口计算瞬时流量。"""
+        """Clear baselines after disconnect or missing complete replies instead of calculating
+        rates across gaps.
+        """
         for disconnect in (False,True):
             with self.subTest(disconnect=disconnect):
                 self.monitor = monitoring.Monitor(run_id='gap-fixture')
@@ -227,7 +245,9 @@ class MonitoringTests(unittest.TestCase):
                 self.assertIsNone(batch['monitoring_intervals.csv'][0]['host_ingress_mbps'])
 
     def test_unsupported_counters_are_empty_not_unsigned_max_volume(self) -> None:
-        """OF counter 全 1 是 unsupported，保留空值并禁止有效流量计算。"""
+        """Preserve all-ones unsupported counters as missing values and prohibit derived traffic
+        rates.
+        """
         self.begin()
         record = port(2)
         record.rx_bytes = 0xFFFFFFFFFFFFFFFF
@@ -239,7 +259,9 @@ class MonitoringTests(unittest.TestCase):
         self.assertIsNone(batch['monitoring_intervals.csv'][0]['byte_count'])
 
     def test_invalid_and_duplicate_statistics_not_completed(self) -> None:
-        """错误 duration/重复条目不能变成可信 snapshot，CSV 只写状态。"""
+        """Reject invalid durations or duplicate entries as complete snapshots and export status
+        only.
+        """
         for records in ([flow(duration_nsec=1_000_000_000)],[flow(),flow()]):
             self.monitor = monitoring.Monitor()
             self.begin()
@@ -253,7 +275,9 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(self.monitor.finalize(1)['monitoring_intervals.csv'][0]['port_status'],'INVALID')
 
     def test_csv_exact_schemas_utf8_append_one_header(self) -> None:
-        """三个 CSV 保留独立 schema、单位与时区，追加不重复 header，测试数据只在 temp。"""
+        """Check three independent UTF-8 CSV schemas, units and time zones with one header on
+        append.
+        """
         first,second = self.complete(0,100),self.complete(2,300)
         monitoring.record_csv(self.directory,first)
         monitoring.record_csv(self.directory,second)
@@ -268,7 +292,9 @@ class MonitoringTests(unittest.TestCase):
         self.assertIn('true',(self.directory/'port_stats.csv').read_text(encoding='utf-8'))
 
     def test_required_csv_columns_have_independent_source_oracle(self) -> None:
-        """独立列出用户要求字段，避免测试只用实现常量自证 schema 完整。"""
+        """List required CSV columns independently rather than validating schema using
+        implementation constants alone.
+        """
         mandatory = {'timestamp','switch_id','packet_count','byte_count','active_flows'}
         self.assertTrue(mandatory <= set(monitoring.INTERVAL_COLUMNS))
         self.assertIn('flow_duration_s_max',monitoring.INTERVAL_COLUMNS)
@@ -277,7 +303,7 @@ class MonitoringTests(unittest.TestCase):
                          'rx_dropped','tx_dropped','delta_rx_bytes','delta_elapsed_s'} <= set(monitoring.PORT_COLUMNS))
 
     def test_csv_rejects_wrong_header_partial_tail_and_extra_fields(self) -> None:
-        """追加前拒绝不兼容 schema/断裂尾行，不能静默覆盖或拼接错误证据。"""
+        """Reject incompatible headers, partial tails and extra fields before append."""
         batch = self.complete()
         path = self.directory/'flow_stats.csv'
         path.write_text('bad,header\n',encoding='utf-8')
@@ -292,7 +318,9 @@ class MonitoringTests(unittest.TestCase):
             monitoring.record_csv(self.directory,batch)
 
     def test_graphs_parse_csv_network_sum_and_separate_mbps_series(self) -> None:
-        """图表从临时 CSV 读取，active=三交换机六条，volume 用真实 delta/elapsed。"""
+        """Read fixture CSV graphs with six active entries across three switches and rates
+        derived from delta/elapsed.
+        """
         monitoring.record_csv(self.directory,self.complete(0,100))
         monitoring.record_csv(self.directory,self.complete(2,300))
         original = monitoring._svg
@@ -314,7 +342,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertIn('0.00264',outputs[1].read_text(encoding='utf-8'))
 
     def test_svg_gaps_break_paths_and_labels_are_escaped(self) -> None:
-        """缺失值应断线，不能跨缺口插值；低于 1 Mbps 的数据仍用实际量级坐标。"""
+        """Break paths at gaps, escape labels and retain actual axis magnitudes below 1 Mbps."""
         text = monitoring._svg('fixture <title>','Mbps',{'x':[(0,0.001),(1,None),(2,0.002)]},'fixture only')
         tree = ET.fromstring(text)
         data_path = [node for node in tree if node.tag.endswith('path')][-1]
@@ -323,7 +351,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertIn('fixture &lt;title&gt;',text)
 
     def test_graph_missing_switch_is_gap_not_two_switch_total(self) -> None:
-        """F-06：CSV 缺一个必需交换机，即使另外两个完整也不能画完整网络点。"""
+        """Check F-06: a missing required switch produces a network graph gap, not a partial sum."""
         batch = self.complete()
         batch['monitoring_intervals.csv'].pop(1)
         monitoring.record_csv(self.directory,batch)
@@ -333,7 +361,9 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(list(render.call_args_list[0].args[2].values())[0],[(1.0,None)])
 
     def test_graph_multiple_runs_require_selection_and_duplicate_rows_rejected(self) -> None:
-        """不同 run 不连成一条曲线，重复 interval/switch 不重复计数。"""
+        """Require run selection and reject duplicate interval/switch rows instead of joining or
+        double-counting them.
+        """
         batch = self.complete()
         monitoring.record_csv(self.directory,batch)
         for rows in batch.values():
@@ -348,16 +378,20 @@ class MonitoringTests(unittest.TestCase):
             monitoring.generate_graphs(self.directory,'other-fixture')
 
     def test_cli_rejects_output_path_escape(self) -> None:
-        """离线 CLI 不能把图输出到任意系统目录；测试临时路径由纯 API 显式注入。"""
+        """Reject offline CLI output path escape; inject temporary test paths explicitly through
+        the pure API.
+        """
         with patch('sys.stderr',new=io.StringIO()),self.assertRaises(SystemExit):
             monitoring.main(['--results',str(self.directory)])
 
 
 class ControllerMonitoringTests(unittest.TestCase):
-    """Phase 3 集成只扩展真实控制器，框架是 test_controller 中的 API 替身。"""
+    """Extend real Phase 3 controller behavior using the API doubles from test_controller."""
 
     def setUp(self) -> None:
-        """每项加载独立模块与三个假 datapath，不启动 event loop 或创建 CSV。"""
+        """Load an independent module and three fake datapaths without event loops or CSV
+        creation.
+        """
         self.module = _load_controller()
         self.app = self.module.NetGuardianController()
         for dpid in (1,2,3):
@@ -366,7 +400,9 @@ class ControllerMonitoringTests(unittest.TestCase):
             datapath.sent.clear()
 
     def test_one_poll_sends_both_requests_with_registered_xids(self) -> None:
-        """每轮向全部三个交换机发两种请求，XID 在发送前登记且 port 请求为 ANY。"""
+        """Send both requests to all three switches, registering XIDs before send and using ANY
+        for port requests.
+        """
         self.app._request_statistics()
         for datapath in self.app.datapaths.values():
             self.assertEqual([m.kind for m in datapath.sent],['flow_request','port_request'])
@@ -375,7 +411,9 @@ class ControllerMonitoringTests(unittest.TestCase):
             self.assertEqual(self.app.monitoring.replies[(datapath.id,'flow')].xid,1)
 
     def test_reply_adapters_multipart_and_stale_connection(self) -> None:
-        """两个 Ryu handlers 都委托同一收集器；旧连接对象的相同 DPID 回复被忽略。"""
+        """Delegate both reply handlers to one collector and ignore replies from stale connection
+        objects.
+        """
         self.app._request_statistics()
         datapath = self.app.datapaths[1]
         with patch.object(self.app.monitoring,'receive') as receive:
@@ -389,7 +427,9 @@ class ControllerMonitoringTests(unittest.TestCase):
             self.assertEqual(receive.call_count,2)
 
     def test_disconnect_and_reconnect_reset_monitoring_state(self) -> None:
-        """当前连接 DEAD/替换使统计基线失效，迟到旧 DEAD 不影响新连接。"""
+        """Reset baselines for the current DEAD/replaced connection without accepting stale DEAD
+        for its replacement.
+        """
         self.app._request_statistics()
         old = self.app.datapaths[1]
         self.app.state_change_handler(SimpleNamespace(datapath=old,state='dead'))
@@ -401,7 +441,9 @@ class ControllerMonitoringTests(unittest.TestCase):
         self.assertIs(self.app.datapaths[1],replacement)
 
     def test_lifecycle_has_one_cooperative_monitor_and_cleanup(self) -> None:
-        """start 不为每交换机建线程；stop kill/join 本协程后委托框架。"""
+        """Use one cooperative monitor coroutine and kill/join it before delegating framework
+        shutdown.
+        """
         hub = self.module.hub
         self.app.start()
         self.app.start()
@@ -413,10 +455,12 @@ class ControllerMonitoringTests(unittest.TestCase):
         self.assertFalse(self.app._monitor_running)
 
     def test_poll_scheduler_deadline_writer_and_interval(self) -> None:
-        """单协程按 reply deadline 收集后写盘，周期余量用 hub.sleep；不运行真实线程。"""
+        """Collect to the reply deadline, write results and sleep for the remaining interval in
+        one fake coroutine.
+        """
         clock = [0.0]
         def sleep(seconds: float) -> None:
-            """模拟 cooperative 时间；第二个 sleep 后结束循环。"""
+            """Advance cooperative test time and end the loop after the second sleep."""
             clock[0] += seconds
             if clock[0] >= 2:
                 self.app._monitor_running = False
@@ -430,7 +474,9 @@ class ControllerMonitoringTests(unittest.TestCase):
         self.assertEqual(len(writer.call_args.args[1]['monitoring_intervals.csv']),3)
 
     def test_writer_failure_stops_monitoring_and_reports_error(self) -> None:
-        """磁盘写失败不声称成功或反复追加重复周期，轮询停止并记录日志。"""
+        """Stop monitoring and log disk-write failures without claiming success or duplicating
+        intervals.
+        """
         self.app._monitor_running = True
         with patch.object(self.app,'_request_statistics'),patch.object(self.app.monitoring,'finalize',return_value={}), \
              patch.object(self.module,'record_csv',side_effect=OSError('disk full')), \
@@ -439,7 +485,7 @@ class ControllerMonitoringTests(unittest.TestCase):
         self.assertFalse(self.app._monitor_running)
 
     def test_request_send_failure_is_reported_and_other_requests_continue(self) -> None:
-        """一个 flow request 发送失败不阻断其他类型/交换机，缺失回复随后标记不完整。"""
+        """Continue other requests after one send failure and mark the missing reply incomplete."""
         self.app.datapaths[1].send_msg = Mock(side_effect=[OSError('send failed'),None])
         with self.assertLogs(self.app.logger,level='ERROR'):
             self.app._request_statistics()

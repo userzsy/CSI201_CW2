@@ -1,8 +1,9 @@
-"""Task 5 集成编排与四指标计算（PDF p.5）；import 不启动任何实验。
+"""Orchestrate Task 5 integration and four metrics without import-time experiments (PDF p.5).
 
-复用 Task 1-4 模块，功能验证一次，性能默认五次完整重启。真实执行仅允许课程
-Ubuntu/root；Windows 使用假进程/网络/时钟测试。elapsed 只用同 OS monotonic_ns，
-Barrier Reply 按本阶段明确要求作为安装确认。无实际观测绝不生成替代测量值。
+Reuse Tasks 1-4 for one functional workflow and five fresh performance runs by default. Real
+execution requires course Ubuntu/root; Windows tests use process, network and clock doubles.
+Durations use same-OS monotonic_ns. Barrier Reply is the installation-confirmation boundary;
+missing observations never get substitute measurement values.
 """
 
 import argparse
@@ -52,7 +53,9 @@ SUMMARY_COLUMNS = ("evaluation_id", "metric", "unit", "mean", "sample_standard_d
 
 @dataclass(frozen=True)
 class RTTMeasurement:
-    """实际 ping 统计；零成功时 mean=None，失败和无法精确读数的回复分别保留。"""
+    """Keep actual ping counts; use mean=None with no successes and retain failed/unmeasured
+    replies separately.
+    """
 
     samples_ms: tuple
     transmitted: int
@@ -63,10 +66,11 @@ class RTTMeasurement:
 
 
 def parse_rtt(output: str) -> RTTMeasurement:
-    """解析 Linux ping 的逐包 time= 与实际汇总；不把 time< 上界或 summary avg 当样本。
+    """Parse Linux ping per-packet time= values and actual transmitted/received counts.
 
-    output为实际ping stdout，返回RTTMeasurement，包含样本均值/失败/未测回复数。
-    重复icmp_seq只取一次；缺失/矛盾统计抛ValueError，无I/O（T5-10）。
+    output is raw stdout; return RTTMeasurement with mean, failed probes and unmeasured
+    replies. Neither time< upper bounds nor summary averages are exact samples. Deduplicate
+    icmp_seq; missing/contradictory counts raise ValueError without I/O (T5-10).
     """
     summary = re.search(r"(\d+) packets transmitted, (\d+) (?:packets )?received", output)
     if summary is None:
@@ -90,9 +94,10 @@ def parse_rtt(output: str) -> RTTMeasurement:
 
 
 def active_flow_metrics(events: list) -> dict:
-    """读取本 run 的归一化 events，返回 peak/mean/sample_count/完整 series。
+    """Return peak, mean, sample_count and full active-flow series from this run's events.
 
-    完整 roster 才参与 peak/mean，缺口不补0；重复或非法快照抛 ValueError，无 I/O。
+    Only complete rosters contribute to aggregates; gaps are not zero. Duplicate or invalid
+    snapshots raise ValueError. Perform no I/O.
     """
     series, counts, seen = [], [], set()
     required = {switch.dpid for switch in config.NETWORK_CONFIG.switches}
@@ -120,10 +125,11 @@ def active_flow_metrics(events: list) -> dict:
 
 
 def timing_metrics(traffic_start_ns: int, alert: Optional[dict], barrier: Optional[dict]) -> dict:
-    """用runner的traffic_start_ns和controller的alert/barrier事件dict返回两个ms指标。
+    """Return detection/confirmation milliseconds from runner start and controller events.
 
-    T5-12/13：检测=(ALERT-start)/1e6，响应=(Barrier-ALERT)/1e6，先整数相减。
-    缺事件/错关联/负时间抛ValueError，无I/O，不用Flow_Mod发送时刻替代。
+    T5-12/13: detection=(ALERT-start)/1e6; response=(Barrier-ALERT)/1e6. Subtract integer
+    nanoseconds first. Missing/mismatched events or negative intervals raise ValueError
+    without I/O; FlowMod send time is not an installation-confirmation substitute.
     """
     if alert is None or barrier is None:
         raise ValueError("缺少 ALERT 或 Barrier Reply，性能计时不完整")
@@ -142,7 +148,9 @@ def timing_metrics(traffic_start_ns: int, alert: Optional[dict], barrier: Option
 
 @dataclass
 class RunResult:
-    """每次尝试均保留一行；未测得值为 None，错误与 cleanup_errors 不互相覆盖。"""
+    """Keep one row per attempt, None for unmeasured metrics, and primary/cleanup errors
+    separately.
+    """
 
     run_id: str
     run_index: int
@@ -161,9 +169,10 @@ class RunResult:
 
 
 def performance_summary(records: list, evaluation_id: str) -> list:
-    """将 RunResult 列表与 evaluation_id 转为四项汇总行，无文件副作用。
+    """Convert RunResult records into four summary rows for evaluation_id, without I/O.
 
-    只有五个独立完整 run 才发布课程均值/样本标准差；失败/缺值保留空结果。
+    Publish means/sample standard deviations only for five independent complete runs; failed
+    or missing measurements leave aggregates empty.
     """
     complete = [row for row in records if row.status == "COMPLETE" and not row.cleanup_errors
                 and all(getattr(row, metric) is not None and isinstance(getattr(row, metric), (int,float))
@@ -183,9 +192,10 @@ def performance_summary(records: list, evaluation_id: str) -> list:
 
 
 def collect_results(records: list, directory: Path, evaluation_id: str) -> list:
-    """将 records/evaluation_id 追加到 directory 的两份 CSV，返回四项汇总行。
+    """Append records and evaluation_id to two result CSVs and return four summary rows.
 
-    实际失败不省略、不代入零；目录按需创建，schema/尾行或文件错误原样传播。
+    Retain failed runs and missing values without substituting zero. Create directories as
+    needed; propagate schema, incomplete-tail and file errors.
     """
     rows = []
     for record in records:
@@ -201,10 +211,11 @@ def collect_results(records: list, directory: Path, evaluation_id: str) -> list:
 
 @dataclass
 class SystemResources:
-    """本run唯一资源拥有者；部分启动也能尽力清理，不按进程名全局杀任务。
+    """Own all resources of one run, including cleanup after partial startup.
 
-    jobs保存(name, TrafficJob)，其余句柄分别归本run；next_source_port为下次预留起点，
-    cleanup_errors独立保留次要错误，cleaned保证外层多次finally不会重复销毁资源。
+    jobs holds (name, TrafficJob); other handles also belong to this run. next_source_port
+    reserves disjoint subsequent ports. cleanup_errors retains secondary failures and cleaned
+    prevents repeated destruction. Never kill processes globally by name.
     """
 
     context: RuntimeContext
@@ -219,9 +230,10 @@ class SystemResources:
 
 
 def create_run(parent: Path, name: str, settings: config.ExperimentConfig, evaluation_id: str) -> SystemResources:
-    """在 parent/name 写 settings/evaluation_id manifest，返回空资源拥有者。
+    """Write a settings/evaluation manifest under parent/name and return an empty owner.
 
-    创建全新 run UUID；存在同名目录或 I/O 错误传播，绝不重用旧状态/记录或启动进程。
+    Create a fresh run UUID. Existing directories and I/O errors propagate; do not reuse prior
+    state/results or start processes here.
     """
     directory = Path(parent)/name
     directory.mkdir(exist_ok=False)
@@ -231,7 +243,9 @@ def create_run(parent: Path, name: str, settings: config.ExperimentConfig, evalu
 
 
 def _status(system: SystemResources) -> Optional[dict]:
-    """只接受本 run/PID 的新鲜 controller 状态，旧/缺状态不可表示 readiness。"""
+    """Accept only fresh controller status for this run/PID; old or missing status cannot
+    establish readiness.
+    """
     status = read_json(system.context.directory/"controller_status.json")
     if status is None:
         return None
@@ -249,7 +263,9 @@ def _status(system: SystemResources) -> Optional[dict]:
 
 
 def _wait(system: SystemResources, predicate: Any, description: str, timeout: Optional[float] = None) -> Any:
-    """健康检查加有界等待；进程死亡立即失败，不以 sleep/日志字符串推断就绪。"""
+    """Wait with health checks and a deadline; fail immediately if Ryu dies instead of trusting
+    sleeps or log text.
+    """
     limit = system.context.settings.startup_timeout_s if timeout is None else timeout
     deadline = time.monotonic_ns()+int(limit*1_000_000_000)
     while True:
@@ -264,7 +280,9 @@ def _wait(system: SystemResources, predicate: Any, description: str, timeout: Op
 
 
 def _ready(system: SystemResources) -> bool:
-    """监听、完整 DPID roster 和实际完整监控周期全部满足，才允许测量流量。"""
+    """Require the owned listener, complete DPID roster and fresh complete monitoring before
+    traffic measurement.
+    """
     status = _status(system)
     required = {switch.dpid for switch in config.NETWORK_CONFIG.switches}
     completed = status.get("last_complete_monotonic_ns") if status else None
@@ -276,7 +294,9 @@ def _ready(system: SystemResources) -> bool:
 
 
 def _verify_nodes(system: SystemResources) -> None:
-    """检查实际 h1-h8/IP/MAC/交换机 DPID，不重建拓扑或重新实现其生命周期。"""
+    """Verify actual h1-h8 addresses/MACs and switch DPIDs without rebuilding or duplicating
+    topology lifecycle.
+    """
     net = system.network
     if {host.name for host in net.hosts} != {host.name for host in config.NETWORK_CONFIG.hosts}:
         raise RuntimeError("实际主机 roster 不符")
@@ -289,11 +309,12 @@ def _verify_nodes(system: SystemResources) -> None:
 
 
 def start_system(system: SystemResources) -> SystemResources:
-    """启动拥有的 Ryu、现有 Mininet 和 h7服务，等待机器状态/实际 listen/完整监控。
+    """Start owned Ryu, Mininet and h7 service, then await actual listener/state/statistics.
 
-    部分失败时 cleanup 后原异常原样传播；不安装依赖、不改系统服务。
-    system为create_run创建的拥有者，返回同一SystemResources；会启动子进程/网络/服务，
-    依赖/就绪/超时/I/O错误传播，全部资源归本run清理（T5-01）。
+    system comes from create_run; return the same SystemResources. Startup allocates
+    processes, network and server resources. Dependency/readiness/timeout/I/O errors propagate
+    after cleanup of partial startup, preserving the original failure. Do not install packages
+    or modify system services; this run owns cleanup (T5-01).
     """
     LOGGER.info("starting run %s",system.context.run_id)
     try:
@@ -311,7 +332,9 @@ def start_system(system: SystemResources) -> SystemResources:
                                              cwd=Path(__file__).resolve().parent,env=env,stdout=system.controller_log,
                                              stderr=subprocess.STDOUT,shell=False)
         def listening() -> bool:
-            """只读 controller 自己的 started/listening 状态，尚不要求交换机先连接。"""
+            """Read the controller's own started/listening status before requiring switch
+            connections.
+            """
             status = _status(system)
             return bool(status and status.get("started") and status.get("listening"))
         _wait(system,listening,"Ryu application/listener")
@@ -328,7 +351,9 @@ def start_system(system: SystemResources) -> SystemResources:
 
 
 def _stop_controller(process: Any) -> None:
-    """SIGINT 触发 Ryu manager 的有序 close；超时才 SIGTERM/kill，不影响其他进程。"""
+    """Request orderly Ryu shutdown with SIGINT; escalate to terminate/kill only on timeout,
+    affecting no unrelated process.
+    """
     if process.poll() is not None:
         return
     for action in (lambda:process.send_signal(signal.SIGINT),process.terminate,process.kill):
@@ -342,17 +367,19 @@ def _stop_controller(process: Any) -> None:
 
 
 def _stop_monitoring(system: SystemResources) -> None:
-    """控制文件请求停止并等待同 command ID 的机器 ACK，再允许拆除网络。"""
+    """Request monitoring stop through the control file and await matching command ACK before
+    dismantling the network.
+    """
     if system.controller is None or system.controller.poll() is not None:
         return
     current = _status(system)
     if current and current.get("monitoring_status") == "ERROR":
         raise RuntimeError("monitoring 已报告 ERROR，不能把停止失败算作成功清理")
     if current and not current.get("monitoring_active") and current.get("monitoring_status") == "STOPPED":
-        return  # 已经以本 run/PID 的状态确认停止，不等待一个死协程再读取新命令。
+        return  # This run/PID already confirmed STOPPED; do not wait for a dead coroutine to read another command.
     command = system.context.request_stop_monitoring()
     def stopped() -> bool:
-        """状态 ACK 既要 command匹配，也要真实 polling 已停。"""
+        """Require both the matching command ACK and actual polling cessation."""
         status = _status(system)
         if status and status.get("monitoring_status") == "ERROR":
             raise RuntimeError("monitoring 在停止期间报告 ERROR")
@@ -363,15 +390,18 @@ def _stop_monitoring(system: SystemResources) -> None:
 
 
 def cleanup(system: SystemResources) -> list:
-    """traffic -> server -> monitoring -> Mininet -> Ryu -> logs，所有步骤尽力且只尝试一次。
+    """Attempt owned traffic, server, monitoring, Mininet, Ryu and log cleanup once each.
 
-    返回次要错误列表并记录日志，不覆盖启动/测量原始异常；不调用全局 mn -c/pkill。
+    Return/log secondary errors without replacing startup/measurement failures. Do not invoke
+    global mn -c or pkill.
     """
     if system.cleaned:
         return system.cleanup_errors
     system.cleaned = True
     def stop_job(name: str, job: Any) -> None:
-        """失败退出也保存已实际完成的 worker 结果，不丢弃中断前的原始尝试记录。"""
+        """Save real completed worker results on failure too, retaining attempts made before
+        interruption.
+        """
         result = job.stop()
         if result is not None:
             _save_traffic(system,name,result)
@@ -396,13 +426,17 @@ def cleanup(system: SystemResources) -> list:
 
 
 def _ensure_course_environment() -> None:
-    """真实入口必须为 Linux/root；Windows import/help/替身测试不启动 Ryu/Mininet。"""
+    """Require Linux/root for real execution; Windows import/help/double-based tests start no Ryu
+    or Mininet.
+    """
     if sys.platform != "linux" or not hasattr(os,"geteuid") or os.geteuid() != 0:
         raise RuntimeError("真实实验必须在课程 Ubuntu 使用 sudo/python3 执行；不自动配置环境")
 
 
 def _events(system: SystemResources) -> list:
-    """只读本 run 的 controller journal，完整坏行/混 run 是错误而非可忽略测量。"""
+    """Read this run's controller journal; malformed complete records or mixed run IDs are
+    errors, not missing measurements.
+    """
     events = read_events(system.context.directory/"controller_events.jsonl",system.context.run_id)
     now = time.monotonic_ns()
     if any(event["monotonic_ns"] > now for event in events):
@@ -412,9 +446,11 @@ def _events(system: SystemResources) -> list:
 
 def _launch(system: SystemResources, name: str, mode: str, source: str, destination: str,
             rate: float, duration: float, count: Optional[int] = None) -> tuple:
-    """使用既有异步 namespace 接口；runner 紧邻 launch 捕获高流量起点整数 ns。
+    """Launch through the existing asynchronous namespace API and capture runner integer ns
+    immediately before dispatch.
 
-    所有任务归 system，后续高/低/探测任务使用预留区间末端，避免同 run 源端口重用。
+    system owns every job. Subsequent low/high/probe jobs start beyond reserved port ranges so
+    this run never reuses source ports.
     """
     if not _ready(system):
         raise RuntimeError("控制器/交换机/监控未就绪，拒绝启动测量流量")
@@ -434,13 +470,17 @@ def _launch(system: SystemResources, name: str, mode: str, source: str, destinat
 
 
 def _save_traffic(system: SystemResources, name: str, result: traffic_generator.TrafficResult) -> None:
-    """保留真实 worker 汇总和 stdout/逐连接记录，不把计划参数写成实际测量。"""
+    """Save actual worker summaries, stdout and connection records without passing planned
+    settings off as measurements.
+    """
     write_json(system.context.directory/(name+"_traffic.json"),asdict(result))
 
 
 def _traffic(system: SystemResources, name: str, mode: str, source: str, destination: str,
              rate: float, duration: float, count: Optional[int] = None) -> traffic_generator.TrafficResult:
-    """同步使用同一个异步接口并保存原始结果，清理仍归 system.jobs。"""
+    """Wait through the shared asynchronous interface and save results; system.jobs still owns
+    cleanup.
+    """
     job,_ = _launch(system,name,mode,source,destination,rate,duration,count)
     result = job.wait()
     _save_traffic(system,name,result)
@@ -448,7 +488,9 @@ def _traffic(system: SystemResources, name: str, mode: str, source: str, destina
 
 
 def _ping(system: SystemResources, source: str, destination: str, allowed: bool, name: str) -> traffic_generator.TrafficResult:
-    """实际 ICMP 策略探测；允许须成功，拒绝须确有发送且0回复，网络错误不可算策略成功。"""
+    """Require real ICMP success for allow and actual sends/zero replies for deny; network errors
+    do not prove policy enforcement.
+    """
     settings = system.context.settings
     result = _traffic(system,name,"icmp",source,destination,settings.icmp_rate_pps,settings.rtt_duration_s,3)
     passed = result.attempts > 0 and not result.errors and (result.packets_received > 0 if allowed else result.packets_received == 0)
@@ -460,18 +502,22 @@ def _ping(system: SystemResources, source: str, destination: str, allowed: bool,
 
 
 def _require_tcp(result: traffic_generator.TrafficResult, description: str) -> None:
-    """成功连接和应用响应均是实际 worker 观测；只有 connect 数不算完成服务验证。"""
+    """Require actual successful connections and application responses; connect counts alone do
+    not prove a working service.
+    """
     if result.successful_connections < 1 or result.messages_sent < 1 or result.errors:
         raise RuntimeError(f"TCP 服务/响应验证失败: {description}")
 
 
 def _monitoring_evidence(system: SystemResources) -> bool:
-    """等待原模块生成真实 flow/port CSV 及正的完整网络快照，不复制其统计分类逻辑。"""
+    """Await real flow/port CSV and positive complete network snapshots without duplicating
+    statistics classification.
+    """
     for filename,columns in (("flow_stats.csv",monitoring.FLOW_COLUMNS),("port_stats.csv",monitoring.PORT_COLUMNS)):
         path = system.context.directory/filename
         if not path.exists():
             return False
-        # 写盘可能正在追加，仅接纳已换行的完整行；header 要与生产 schema 完全一致。
+        # Accept only newline-complete rows during appends; require the exact production header.
         text = path.read_text(encoding="utf-8")
         lines = text.splitlines(keepends=True)
         complete = "".join(line for line in lines if line.endswith("\n"))
@@ -493,7 +539,9 @@ def _monitoring_evidence(system: SystemResources) -> bool:
 
 
 def _mitigation_rule_observed(system: SystemResources, alert: dict) -> bool:
-    """用真实Flow Statistics CSV核对已安装cookie/优先级/IPv4-TCP匹配，而不是只看发送日志。"""
+    """Verify installed cookie, priority and IPv4/TCP match in actual FlowStats CSV, not merely
+    send logs.
+    """
     path = system.context.directory/"flow_stats.csv"
     if not path.exists():
         return False
@@ -520,7 +568,9 @@ def _mitigation_rule_observed(system: SystemResources, alert: dict) -> bool:
 
 
 def _verify_mac_learning(system: SystemResources) -> bool:
-    """从控制器机器状态验证实际学习表；接入位置复用现有 ingress_location 配置解析。"""
+    """Verify actual learned MAC state; derive host access locations through the existing
+    ingress_location helper.
+    """
     status = _status(system)
     if status is None:
         return False
@@ -533,17 +583,21 @@ def _verify_mac_learning(system: SystemResources) -> bool:
 
 
 def _await_attack_events(system: SystemResources, started_ns: int) -> tuple:
-    """按本 run/目标/launch 后时间寻找 ALERT，并等同 event/cookie Barrier，不用 Flow_Mod 代替。"""
+    """Find this run/target's post-launch ALERT and matching event/cookie Barrier, never
+    substituting FlowMod send time.
+    """
     source,destination = config.host_ip(config.IDS_SETTINGS.target_source_host),config.host_ip(config.IDS_SETTINGS.target_destination_host)
     def alert_ready() -> Optional[dict]:
-        """旧低速/其他目标事件不能误配到当前高速任务。"""
+        """Do not associate earlier low-rate alerts or another target with this high-rate job."""
         return next((event for event in _events(system) if event["type"] == "ALERT" and event["monotonic_ns"] >= started_ns
                      and event["data"].get("source_ip") == source and event["data"].get("destination_ip") == destination),None)
     alert = _wait(system,alert_ready,"high-rate security alert")
     if alert["data"]["measured_new_flow_rate"] <= alert["data"]["threshold_new_flows_per_s"]:
         raise ValueError("ALERT 没有严格超过记录阈值")
     def barrier_ready() -> Optional[dict]:
-        """同连接事件 cookie 关联来自控制器，缺 Barrier 不生成时间替代值。"""
+        """Use controller-reported same-event cookie correlation; missing Barrier yields no
+        substitute timestamp.
+        """
         events = _events(system)
         if any(event["event_id"] == alert["event_id"] and event["type"] in ("FAILED","DISCONNECTED","BARRIER_ERROR","INSTALL_UNCONFIRMED") for event in events):
             raise RuntimeError("缓解安装失败或未确认")
@@ -557,7 +611,9 @@ def _await_attack_events(system: SystemResources, started_ns: int) -> tuple:
 
 
 def _high_rate(system: SystemResources) -> tuple:
-    """启动可停止高速任务，取得关联告警/Barrier 后立刻停止异常流量并保存真实结果。"""
+    """Start stoppable high-rate traffic, obtain correlated ALERT/Barrier, stop it promptly and
+    save actual results.
+    """
     settings = system.context.settings
     job,started_ns = _launch(system,"high","high-rate-tcp",config.IDS_SETTINGS.target_source_host,
                              config.PROTECTED_SERVER_HOST,settings.high_rate_per_s,settings.high_duration_s)
@@ -570,9 +626,10 @@ def _high_rate(system: SystemResources) -> tuple:
 
 
 def verify_functionality(system: SystemResources) -> dict:
-    """在已启动 system 上运行一次功能验证，返回实际检查项/关联事件 dict。
+    """Verify one complete workflow on a started system and return checks/correlated events.
 
-    使用主机流量、控制器状态及 CSV，不用 pingall；验证/I/O 异常传播，由外层清理。
+    Use host traffic, controller state and CSV rather than pingall. Verification/I/O errors
+    propagate to the outer resource owner for cleanup.
     """
     settings = system.context.settings
     checks = []
@@ -594,11 +651,13 @@ def verify_functionality(system: SystemResources) -> dict:
     low_start = time.monotonic_ns()
     result = _traffic(system,"low","high-rate-tcp","h8","h7",settings.low_rate_per_s,settings.low_duration_s)
     _require_tcp(result,"low-rate h8")
-    # 等最后一个低速候选窗口及统计宽限发布，不能只在生成器退出瞬间检查无告警。
+    # Await the last low-rate window and statistics grace; checking only at generator exit is insufficient.
     quiet_end = time.monotonic_ns()+int((settings.ids_interval_s+settings.poll_interval_s+
                                         min(config.MONITORING_SETTINGS.reply_timeout_s,settings.poll_interval_s/2))*1e9)
     def low_settled() -> bool:
-        """保持健康检查且确认整个低速观察期没有新 ALERT。"""
+        """Maintain health checks and ensure no new ALERT throughout the low-rate observation
+        period.
+        """
         if any(event["type"] == "ALERT" and event["monotonic_ns"] >= low_start for event in _events(system)):
             raise RuntimeError("低速流量触发了告警")
         return time.monotonic_ns() >= quiet_end
@@ -608,12 +667,12 @@ def verify_functionality(system: SystemResources) -> dict:
     _wait(system,lambda:_mitigation_rule_observed(system,alert),"installed scoped DROP in Flow Statistics")
     checks.append("high_rate_alert_and_barrier")
     def removed() -> Optional[dict]:
-        """恢复演示要求实际 FlowRemoved，ABSENT 观察不能冒充超时事件。"""
+        """Require actual FlowRemoved for recovery; an ABSENT observation is not a timeout event."""
         return next((event for event in _events(system) if event["type"] == "REMOVED" and event["event_id"] == alert["event_id"]),None)
     if removed() is not None:
         raise RuntimeError("缓解在阻断/合法连续性探测前已移除，验证不完整")
     blocked = _traffic(system,"blocked_probe","high-rate-tcp","h8","h7",1,settings.probe_duration_s)
-    # 本地bind/建socket失败不等于交换机阻断；要求每次记录确实进入connect且没有连接成功。
+    # Socket/bind errors do not prove DROP; require actual connect attempts with no successful connections.
     attempted = bool(blocked.records) and all(row.get("connect_attempted") is True and row.get("connected") is False
                                             for row in blocked.records)
     if blocked.attempts < 1 or not attempted or blocked.successful_connections != 0 or removed() is not None:
@@ -633,10 +692,11 @@ def verify_functionality(system: SystemResources) -> dict:
 
 
 def evaluate_run(system: SystemResources, result: RunResult) -> None:
-    """在已启动 system 测 h1 RTT/高流量事件，更新传入 result，返回 None。
+    """Measure h1 RTT and high-rate events on a started system, updating result; return None.
 
-    写原始 worker/RTT 文件；测量/I/O 异常传播，不重复完整功能演示。
-    active scalar 在清理后从完整 journal 计算，以保留整个 run 的监控时序。
+    Write original worker/RTT evidence and propagate measurement/I/O errors without repeating
+    the complete functional demonstration. Compute the active scalar after cleanup from the
+    full journal so monitoring covers the entire run.
     """
     settings = system.context.settings
     ping = _traffic(system,"rtt","icmp","h1","h7",settings.icmp_rate_pps,settings.rtt_duration_s,settings.rtt_samples)
@@ -656,7 +716,9 @@ def evaluate_run(system: SystemResources, result: RunResult) -> None:
 
 
 def _execute_run(system: SystemResources, run_index: int, functional: bool = False) -> RunResult:
-    """外层结果边界：任何失败保留该 run，finally 清理，次要清理错误不覆盖原错误。"""
+    """Retain every failed run and always clean up; secondary cleanup errors must not replace the
+    primary failure.
+    """
     result = RunResult(system.context.run_id,run_index,str(system.context.directory))
     try:
         start_system(system)
@@ -690,11 +752,13 @@ def _execute_run(system: SystemResources, run_index: int, functional: bool = Fal
 
 
 def run_evaluation(mode: str, settings: config.ExperimentConfig, results_directory: Path) -> dict:
-    """按 mode/settings 在 results_directory 创建隔离运行并返回最终报告 dict。
+    """Create isolated runs for mode/settings under results_directory and return a report dict.
 
-    functional 一次、performance 每次重启；all 先功能再默认五次独立性能运行。
-    失败/未运行也保留行；任何五次缺项不发布均值。测试显式给 temporary directory。
-    运行错误存入记录，非法 mode/输出 I/O 错误传播；拥有的进程均经 cleanup 回收。
+    functional runs once; performance restarts each run; all verifies functionality before the
+    default five independent runs. Retain failed/not-run rows and suppress means if the
+    five-run group is incomplete. Tests explicitly use temporary paths. Store execution errors
+    in records; invalid mode and output I/O errors propagate. All owned processes are
+    reclaimed through cleanup.
     """
     if mode not in ("functional","performance","all"):
         raise ValueError("无效实验 mode")
@@ -728,10 +792,12 @@ def run_evaluation(mode: str, settings: config.ExperimentConfig, results_directo
 
 
 def main(argv: Optional[list] = None) -> None:
-    """解析可选argv（None读取命令行）并运行指定模式，成功返回None（T5-01..14）。
+    """Parse optional argv and execute the selected mode; return None on success (T5-01..14).
 
-    先校验参数/Ubuntu/root/输出范围；argparse错误SystemExit2，评价不完整SystemExit1，
-    输出I/O错误传播。真实入口启动拥有资源并写结果，import/--help无运行副作用。
+    None reads the command line. Validate parameters, Ubuntu/root and output scope before
+    resource creation. argparse errors exit 2; incomplete evaluation exits 1; output I/O
+    errors propagate. Real execution owns resources/results, while import and --help have no
+    runtime side effects.
     """
     parser = argparse.ArgumentParser(description="Task 5 NetGuardian integration; real runs require course Ubuntu/root")
     parser.add_argument("--mode",choices=("functional","performance","all"),required=True)

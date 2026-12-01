@@ -1,6 +1,6 @@
-"""Task 4 控制器/告警单测：真实 handler 配假 Ryu、datapath/clock，CSV 只写 temp。
-
-RTM：T4-01..12/15，支持T4-13/14的事件契约；真实安全证据与阈值校准仍待Ubuntu。
+"""Test Task 4 handlers and alerts with Ryu/datapath/clock doubles and temporary CSV files. RTM:
+T4-01..12/15 and event contracts supporting T4-13/14. Real security behavior and threshold
+evidence are recorded separately on Ubuntu.
 """
 
 import csv
@@ -18,10 +18,14 @@ from test_monitoring import flow
 
 
 class IDSControllerTests(unittest.TestCase):
-    """检查事件关联、原策略和有限恢复，不把 fake Barrier/FlowRemoved 当真实阻断证据。"""
+    """Check event correlation, existing policy and finite recovery without treating fake
+    Barrier/FlowRemoved as real blocking evidence.
+    """
 
     def setUp(self) -> None:
-        """每项独立 app/DPID/时钟/临时目录，构造不启动协程或真实网络。"""
+        """Create independent app, DPID, clock and temporary-directory fixtures without starting
+        coroutines or networking.
+        """
         self.module = _load_controller()
         self.app = self.module.NetGuardianController()
         self.app.logger = Mock()
@@ -41,7 +45,9 @@ class IDSControllerTests(unittest.TestCase):
     def packet(self, source: str = 'h8', destination: str = 'h7', source_port: int = 20000,
                destination_port: int = 5001, flags: int = 2, proto: int = 6, eth_type: int = 2048,
                now: float = 0.1, dpid: int = 3, in_port: int = 4, buffer_id: int = 0xFFFFFFFF) -> None:
-        """注入已解析 headers 调实际 Packet_In，默认为真实实验目标但无网络发送。"""
+        """Pass decoded headers to the real Packet_In handler using experiment targets without
+        transmitting packets.
+        """
         src,dst = self.hosts[source],self.hosts[destination]
         headers = [Ethernet(src.mac,dst.mac,eth_type)]
         if eth_type == 2048:
@@ -55,12 +61,16 @@ class IDSControllerTests(unittest.TestCase):
             self.app.packet_in_handler(SimpleNamespace(msg=msg))
 
     def rules(self, priority: int = 10) -> list:
-        """选择实际 handler 发送的 ADD 记录；不把 DELETE/Packet_Out 算规则安装。"""
+        """Select ADD messages emitted by handlers, excluding DELETE and Packet_Out from
+        rule-installation assertions.
+        """
         return [m for m in self.dp.sent if m.kind=='flow_mod' and m.command==0 and m.priority==priority]
 
     def stats(self, rules: list, now: float = 4.5, more: bool = False, dpid: int = 3,
               new_poll: bool = True, xid: int = 100) -> None:
-        """实际 Flow Statistics handler 收完整分片，记录由真实 Flow_Mod 参数派生。"""
+        """Deliver complete multipart statistics to the real handler using records derived from
+        Flow_Mod arguments.
+        """
         if new_poll:
             if self.app.monitoring.active:
                 self.app.monitoring.finalize(self.app.monitoring.deadline)
@@ -73,13 +83,17 @@ class IDSControllerTests(unittest.TestCase):
             self.app.flow_stats_reply_handler(SimpleNamespace(msg=msg))
 
     def candidate_batch(self, count: int) -> None:
-        """count 个不同源端口 SYN，时间落同一固定窗口，随后完整入口统计确认。"""
+        """Create distinct source-port SYN candidates in one window and confirm them with
+        complete ingress statistics.
+        """
         for index in range(count):
             self.packet(source_port=20000+index,now=0.1+index*0.05)
         self.stats(self.rules())
 
     def activate(self, acknowledge: bool = True) -> object:
-        """独立给出超阈值窗口，隔离缓解协议测试与 rate 计算测试。"""
+        """Supply an independently specified above-threshold window to isolate mitigation
+        protocol tests from rate arithmetic.
+        """
         window = RateWindow(0,0,5,26,5.2,5,True)
         with patch.object(self.module.time,'monotonic',return_value=8):
             record = self.app._begin_mitigation(window,8)
@@ -88,7 +102,9 @@ class IDSControllerTests(unittest.TestCase):
         return record
 
     def barrier(self, record: object, now: float, xid: object = None, dp: object = None) -> None:
-        """注入 Barrier Reply；默认使用真实请求关联的 XID 和当前连接对象。"""
+        """Inject a Barrier Reply using the associated request XID and current connection by
+        default.
+        """
         msg = SimpleNamespace(datapath=self.dp if dp is None else dp,
                               xid=record.barrier_xid if xid is None else xid)
         with patch.object(self.module.time,'monotonic',return_value=now):
@@ -96,7 +112,9 @@ class IDSControllerTests(unittest.TestCase):
 
     def removed(self, rule: object, now: float, reason: int = 0, duration: int = 5,
                 cookie: object = None, dp: object = None) -> None:
-        """注入实际规则字段的 FlowRemoved；时间只是测试时钟，不模拟 OVS expiry。"""
+        """Inject FlowRemoved with real rule fields and a test clock without simulating OVS
+        expiry.
+        """
         msg = SimpleNamespace(datapath=self.dp if dp is None else dp,cookie=rule.cookie if cookie is None else cookie,
                               table_id=rule.table_id,priority=rule.priority,match=rule.match,reason=reason,
                               duration_sec=duration,duration_nsec=0)
@@ -104,7 +122,9 @@ class IDSControllerTests(unittest.TestCase):
             self.app.flow_removed_handler(SimpleNamespace(msg=msg))
 
     def test_syn_candidate_exact_rule_and_statistics_confirmation(self) -> None:
-        """SYN 只候选，精确转发带 FlowRemoved 标志/代 cookie，统计确认后才计数。"""
+        """Require an exact forwarding rule with removal flags and generation cookie, then count
+        only after statistics confirmation.
+        """
         self.packet()
         rule, = self.rules()
         self.assertEqual(rule.flags,1)
@@ -117,7 +137,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.app.ids.calculate_rate(0).confirmed_new_flows,1)
 
     def test_repeated_syn_current_install_cookie_and_duplicate_stats(self) -> None:
-        """重复 SYN 可更新安装 cookie，但逻辑 generation 不变，旧安装统计不应确认新安装。"""
+        """Allow repeated SYN to update the install cookie without changing generation or
+        accepting old-install statistics.
+        """
         self.packet()
         first = self.rules()[-1]
         generation = next(iter(self.app.ids.records.values())).generation
@@ -132,7 +154,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.app.ids.calculate_rate(0).confirmed_new_flows,1)
 
     def test_downstream_and_wrong_ingress_port_never_create_candidates(self) -> None:
-        """同流到 s1/s2 或从错误接入端口出现，不占用 canonical ingress 的 tuple。"""
+        """Exclude downstream switches and incorrect access ports from canonical-ingress
+        candidates.
+        """
         self.packet(dpid=1,in_port=2)
         self.packet(dpid=2,in_port=2)
         self.packet(dpid=3,in_port=2)
@@ -141,7 +165,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(len(self.app.ids.records),1)
 
     def test_non_syn_reverse_and_non_target_traffic_do_not_count(self) -> None:
-        """SYN-ACK/ACK 和合法其他用户/目的均不建 h8 新攻击候选。"""
+        """Exclude SYN-ACK, ACK and other legitimate users or destinations from new h8 attack
+        candidates.
+        """
         self.packet(flags=0x12)
         self.packet(flags=0x10)
         self.packet(source='h1')
@@ -150,7 +176,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.app.ids.records,{})
 
     def test_multipart_and_wrong_xid_do_not_confirm_early(self) -> None:
-        """未到最后一片/错误 XID 时 count 保持0，完整同请求后变1。"""
+        """Keep count zero for incomplete multipart replies or wrong XIDs and confirm only a
+        complete matching request.
+        """
         self.packet()
         self.stats(self.rules(),now=0.5,more=True)
         self.assertEqual(self.app.ids.calculate_rate(0).confirmed_new_flows,0)
@@ -160,7 +188,7 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.app.ids.calculate_rate(0).confirmed_new_flows,1)
 
     def test_downstream_stats_malformed_snapshots_and_unknown_cookie_no_count(self) -> None:
-        """仅完整入口当前 cookie 有资格；下游、未知 cookie、坏 duration 不能创建确认。"""
+        """Require complete ingress statistics with the current cookie and valid duration."""
         self.packet()
         rule = self.rules()[0]
         self.stats([rule],now=0.5,dpid=2)
@@ -176,7 +204,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.app.ids.calculate_rate(0).confirmed_new_flows,0)
 
     def test_unknown_destination_candidate_waits_for_real_installed_rule(self) -> None:
-        """未知目的 SYN 只 FLOOD，无统计条目不能计数；后来 ACK 装规则可确认原候选。"""
+        """Keep an unknown-destination SYN unconfirmed while flooding; a later installed ACK rule
+        may confirm its candidate.
+        """
         self.app.mac_to_port[3].clear()
         self.packet()
         self.assertEqual(self.rules(),[])
@@ -189,13 +219,15 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.app.ids.calculate_rate(0).confirmed_new_flows,1)
 
     def test_buffered_ids_forwarding_preserves_no_duplicate_packet_out(self) -> None:
-        """Phase 2 的 buffer0 规则释放路径保留，IDS cookie/flags 不产生重复 Packet_Out。"""
+        """Preserve the buffer_id=0 release path without duplicate Packet_Out when IDS cookies
+        and flags are added.
+        """
         self.packet(buffer_id=0)
         self.assertEqual(self.rules()[0].buffer_id,0)
         self.assertEqual([m for m in self.dp.sent if m.kind=='packet_out'],[])
 
     def test_low_rate_and_threshold_equality_do_not_alert(self) -> None:
-        """独立场景：1 flow/s 和恰好5 flow/s 均不超过5阈值，无告警/结果文件。"""
+        """Require no alert or result file for 1 flow/s or exactly the 5 flows/s threshold."""
         for count in (5,25):
             with self.subTest(count=count):
                 self.app.ids = FlowTracker(epoch_mono_s=0)
@@ -211,7 +243,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertFalse((self.directory/'security_events.csv').exists())
 
     def test_confirmed_high_rate_triggers_one_alert_and_action(self) -> None:
-        """50个已确认新代/5s=10flows/s 超阈值，生成一条 ALERT 和一条 DROP。"""
+        """Emit one ALERT and one DROP for 50 confirmed generations in five seconds, or 10
+        flows/s.
+        """
         self.candidate_batch(50)
         with patch.object(self.module.time,'monotonic',return_value=8):
             self.app._evaluate_ids(8)
@@ -222,7 +256,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual((alerts[0]['measured_new_flow_rate'],alerts[0]['threshold_new_flows_per_s']),(10,5))
 
     def test_drop_scope_priority_idle_and_hard_timeouts(self) -> None:
-        """缓解只匹配 h8->h7 IPv4/TCP，优先级200高于100/10，idle5/hard15并请求移除事件。"""
+        """Scope mitigation to h8-to-h7 IPv4/TCP with priority 200, idle5/hard15 and removal
+        notification.
+        """
         record = self.activate(False)
         rule, = self.rules(200)
         self.assertEqual(rule.match,{'eth_type':2048,'ip_proto':6,'ipv4_src':'10.0.3.99','ipv4_dst':'10.0.3.40'})
@@ -233,7 +269,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(rule.cookie&0xFF,3)
 
     def test_flow_mod_then_barrier_association_and_timing(self) -> None:
-        """Flow_Mod 发送不是确认；同 DP Barrier XID 的回复才记录原始确认时间。"""
+        """Confirm installation only on the matching datapath Barrier XID, preserving the raw
+        callback timestamp.
+        """
         record = self.activate(False)
         self.assertEqual([m.kind for m in self.dp.sent],['flow_mod','barrier_request'])
         self.assertIsNone(record.barrier_confirmed_mono_s)
@@ -248,7 +286,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(record.barrier_confirmed_mono_s,8.4)
 
     def test_duplicate_thresholds_do_not_realert_reinstall_or_extend(self) -> None:
-        """PENDING/ACTIVE 状态下重复触发保留同 event/cookie/安装时间，不重置15秒。"""
+        """Retain event, cookie and install time while PENDING/ACTIVE without reinstalling or
+        extending the 15-second limit.
+        """
         record = self.activate(False)
         before = list(self.dp.sent)
         self.assertIsNone(self.app._begin_mitigation(record.window,9))
@@ -259,7 +299,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(len([r for r in self.app._security_rows if r['record_type']=='ALERT']),1)
 
     def test_legitimate_traffic_and_unrelated_h8_destinations_continue(self) -> None:
-        """h1/h3/h5->h7 仍转发，h8其他目的/ARP/ICMP不受 TCP DROP 影响，h6策略不变。"""
+        """Preserve legitimate h1/h3/h5 access, other h8 destinations, ARP/ICMP and existing h6
+        policy.
+        """
         self.activate()
         for source in ('h1','h3','h5'):
             self.dp.sent.clear()
@@ -276,7 +318,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertFalse(any(m.kind=='packet_out' for m in self.dp.sent))
 
     def test_active_and_pending_mitigation_suppress_packet_out_without_duplicate_drop(self) -> None:
-        """即使目的未知/Packet_In有缓存也不经 Packet_Out 绕过活动或待确认缓解。"""
+        """Prevent Packet_Out bypass of pending or active mitigation, including unknown or
+        buffered destinations.
+        """
         record = self.activate(False)
         self.app.mac_to_port[3].clear()
         self.dp.sent.clear()
@@ -288,7 +332,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.dp.sent,[])
 
     def test_idle_flow_removed_recovers_before_hard_timeout_and_records_actual_event(self) -> None:
-        """idle 先于15秒 hard到期时立即清状态/恢复，不重装 DROP 或声称持续15秒。"""
+        """Recover immediately on observed idle expiry before the hard timeout without
+        reinstalling DROP.
+        """
         record = self.activate()
         rule = self.rules(200)[0]
         self.removed(rule,13,reason=0,duration=5)
@@ -300,7 +346,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertTrue(any(m.kind=='packet_out' for m in self.dp.sent))
 
     def test_hard_timeout_event_and_continued_new_attack_can_redetect(self) -> None:
-        """hard expiry 也由事件确认，恢复后的新窗口新连接可合法再次触发，不复用旧cookie。"""
+        """Confirm hard expiry by event and permit a new attack window to trigger a new cookie
+        after recovery.
+        """
         first = self.activate()
         self.removed(self.rules(200)[0],23,reason=1,duration=15)
         window = RateWindow(5,25,30,26,5.2,5,True)
@@ -310,7 +358,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertNotEqual(first.cookie,second.cookie)
 
     def test_removal_before_barrier_and_stale_callbacks_do_not_reactivate(self) -> None:
-        """移除早于 Barrier 回调时旧事件保持终态；旧 cookie 也不能清除下一次缓解。"""
+        """Keep an event terminal when removal precedes Barrier and prevent stale cookies from
+        clearing later mitigation.
+        """
         first = self.activate(False)
         first_rule = self.rules(200)[0]
         self.removed(first_rule,13)
@@ -322,7 +372,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertIs(self.app.mitigations[3],second)
 
     def test_generation_reuse_after_forwarding_removed_and_old_install_ignored(self) -> None:
-        """当前安装移除后同tuple新SYN创建下一代；旧安装/旧代的FlowRemoved不污染新代。"""
+        """Create the next generation after current forwarding removal and ignore stale
+        installation/generation callbacks.
+        """
         self.packet()
         first_rule = self.rules()[0]
         self.packet(now=0.2)
@@ -339,7 +391,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(next(iter(self.app.ids.records.values())).generation,second_generation)
 
     def test_delayed_snapshot_after_removed_targets_retired_cookie_generation(self) -> None:
-        """已移除 cookie 的历史快照在宽限内计旧代，新代保留自己的独立确认状态。"""
+        """Confirm a retired cookie generation within grace without altering the replacement
+        generation.
+        """
         self.packet()
         first_rule = self.rules()[0]
         self.app.monitoring.begin_interval(self.app.datapaths,0.75)
@@ -354,7 +408,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.app.ids.calculate_rate(0).confirmed_new_flows,2)
 
     def test_mac_move_deletes_forwarding_role_but_preserves_policy_and_mitigation(self) -> None:
-        """转发角色 mask 同时覆盖普通/IDS cookie，低位0/2/3的其他规则均不匹配。"""
+        """Delete both ordinary and IDS forwarding roles on MAC movement while preserving policy
+        and mitigation cookies.
+        """
         self.packet()
         tracked_cookie = self.rules()[0].cookie
         self.dp.sent.clear()
@@ -368,7 +424,9 @@ class IDSControllerTests(unittest.TestCase):
                 self.assertNotEqual(protected & message.cookie_mask,message.cookie)
 
     def test_complete_post_install_absence_recovers_without_fabricating_expiry(self) -> None:
-        """缺 FlowRemoved 时新请求的完整入口快照可证实不存在；只记观察，不伪造移除时间。"""
+        """Use a complete post-install ingress snapshot to observe absence without fabricating a
+        FlowRemoved timestamp.
+        """
         record = self.activate()
         self.stats([],now=10)
         self.assertEqual(record.state,'ABSENT')
@@ -378,7 +436,7 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual((row['record_type'],row['monotonic_s']),('ABSENT',10))
 
     def test_partial_or_preinstall_statistics_cannot_prove_absence(self) -> None:
-        """部分统计或 Flow_Mod 前发出的请求，即使后来返回空也不能清缓解状态。"""
+        """Reject partial or pre-install statistics as evidence of mitigation absence."""
         self.app.monitoring.begin_interval(self.app.datapaths,7.5)
         self.app.monitoring.register_request(3,'flow',100)
         record = self.activate()
@@ -388,7 +446,7 @@ class IDSControllerTests(unittest.TestCase):
         self.assertIs(self.app.mitigations[3],record)
 
     def test_openflow_rejection_and_barrier_error_have_distinct_states(self) -> None:
-        """Flow_Mod 拒绝清理失败动作，Barrier 错误只记未确认，不能冒充有效安装。"""
+        """Distinguish Flow_Mod rejection from an unconfirmed Barrier error."""
         record = self.activate(False)
         error = SimpleNamespace(datapath=self.dp,xid=record.barrier_xid,type=1,code=2)
         with patch.object(self.module.time,'monotonic',return_value=9):
@@ -403,7 +461,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(self.app.mitigations,{})
 
     def test_send_failure_is_unconfirmed_until_absence_or_removal(self) -> None:
-        """发送异常可能已上线路，先保留未确认状态阻止重复动作，后续统计证据再清理。"""
+        """Keep a send failure unconfirmed until absence/removal evidence resolves whether it
+        reached the wire.
+        """
         self.dp.send_msg = Mock(side_effect=OSError('send uncertain'))
         record = self.activate(False)
         self.assertEqual(record.state,'UNCONFIRMED')
@@ -413,7 +473,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(record.state,'ABSENT')
 
     def test_send_queue_false_is_not_successful_installation(self) -> None:
-        """Ryu send_msg 返回 False 表示未入队，也必须标未确认，不能当作成功发送。"""
+        """Treat send_msg returning False as unconfirmed queue failure rather than successful
+        transmission.
+        """
         self.dp.send_msg = Mock(return_value=False)
         record = self.activate(False)
         self.assertEqual(record.state,'UNCONFIRMED')
@@ -421,7 +483,9 @@ class IDSControllerTests(unittest.TestCase):
         self.dp.send_msg.assert_called_once()
 
     def test_disconnect_and_reconnect_clear_ids_without_fake_expiry(self) -> None:
-        """断连不是实际超时；清代/缓解但 expiry留空，旧连接回调不作用于新连接。"""
+        """Clear disconnected IDS state without inventing expiry and ignore old-connection
+        callbacks after reconnect.
+        """
         self.packet()
         record = self.activate()
         with patch.object(self.module.time,'monotonic',return_value=9):
@@ -434,7 +498,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(record.state,'DISCONNECTED')
 
     def test_security_csv_schema_timestamps_and_append_lifecycle(self) -> None:
-        """实际生成的测试告警字段/UTC/monotonic/关联ID完整；生命周期不是重复ALERT。"""
+        """Check generated security CSV fields, UTC, monotonic timestamps and IDs without
+        duplicating ALERT for lifecycle events.
+        """
         record = self.activate()
         self.app._flush_security_events(self.directory)
         self.removed(self.rules(200)[0],13)
@@ -455,7 +521,9 @@ class IDSControllerTests(unittest.TestCase):
         self.assertEqual(path.read_text(encoding='utf-8').count(','.join(self.module.SECURITY_COLUMNS)),1)
 
     def test_security_csv_rejects_bad_header_or_partial_tail(self) -> None:
-        """安全日志拒绝与旧 schema/损坏尾行混写；失败不静默丢弃待写事件。"""
+        """Reject mismatched security headers and partial tails without silently dropping queued
+        events.
+        """
         self.activate()
         path = self.directory/'security_events.csv'
         for text in ('wrong,header\n',','.join(self.module.SECURITY_COLUMNS)+'\npartial'):
@@ -465,14 +533,18 @@ class IDSControllerTests(unittest.TestCase):
             self.assertTrue(self.app._security_rows)
 
     def test_scheduler_and_shutdown_use_same_security_writer(self) -> None:
-        """IDS 不另开轮询线程；既有监控循环评估窗口，stop 有序刷新已排队生命周期。"""
+        """Evaluate IDS in the existing monitor loop and flush lifecycle events through the same
+        writer on stop.
+        """
         self.activate()
         with patch.object(self.app,'_flush_security_events') as flush:
             self.app.stop()
         flush.assert_called_once_with()
 
     def test_cookie_limit_fails_instead_of_reusing_identity(self) -> None:
-        """有限 cookie 序号耗尽时显式失败，不能回绕让旧 FlowRemoved 匹配新事件。"""
+        """Fail explicitly on cookie sequence exhaustion instead of reusing identities that stale
+        callbacks could match.
+        """
         self.app._cookie_serial = config.COOKIE_GENERATION_LIMIT
         with self.assertRaises(RuntimeError):
             self.app._new_cookie(config.MITIGATION_COOKIE_ROLE)

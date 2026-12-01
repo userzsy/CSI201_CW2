@@ -1,6 +1,6 @@
-"""Task 5 编排/协调集成测试：fake进程、网络、时钟和临时文件，无真实 Linux 网络操作。
-
-RTM：T5-01..09/12/13；mock流程与临时事件不证明原生Ryu/Mininet集成。
+"""Test Task 5 orchestration with fake processes, networks and clocks plus temporary files. No
+real Linux networking is performed. RTM: T5-01..09/12/13; fixtures do not prove native
+Ryu/Mininet integration.
 """
 
 from dataclasses import asdict, replace
@@ -24,23 +24,25 @@ from test_performance_metrics import sample_event
 
 
 class Clock:
-    """整数纳秒假时钟，sleep只推进数字，等待超时测试不真的阻塞。"""
+    """Provide an integer-nanosecond clock whose sleep advances a number without blocking."""
 
     def __init__(self) -> None:
-        """从1秒开始，避免用真实进程时钟模拟完成实验。"""
+        """Start at one second without using the real process clock."""
         self.ns = 1_000_000_000
 
     def __call__(self) -> int:
-        """返回 fake monotonic_ns，无 I/O。"""
+        """Return the fake monotonic_ns value without I/O."""
         return self.ns
 
     def sleep(self, seconds: float) -> None:
-        """只按请求推进时钟，不执行真实等待。"""
+        """Advance the clock by the requested duration without waiting."""
         self.ns += int(seconds*1e9)
 
 
 def fake_network() -> Any:
-    """按已有配置建立内存节点，只用于验证实际接口调用，不复制构网业务。"""
+    """Build in-memory nodes from configuration to check API calls without duplicating network
+    construction.
+    """
     hosts = [SimpleNamespace(name=h.name,IP=Mock(return_value=config.host_ip(h.name)),MAC=Mock(return_value=h.mac))
              for h in config.NETWORK_CONFIG.hosts]
     switches = [SimpleNamespace(name=s.name,dpid=s.dpid) for s in config.NETWORK_CONFIG.switches]
@@ -49,17 +51,23 @@ def fake_network() -> Any:
 
 
 class RuntimeCoordinationTests(unittest.TestCase):
-    """测试原子状态、单写者事件、真实listener格式与run隔离，不访问真实/proc。"""
+    """Test atomic status, single-writer events, listener formats and run isolation without
+    reading real /proc.
+    """
 
     def setUp(self) -> None:
-        """所有合成runtime文件仅在自动清理的temp，固定run ID清楚标明测试来源。"""
+        """Keep synthetic runtime files in an automatically removed temporary directory with an
+        explicit fixture run ID.
+        """
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.context = runtime.RuntimeContext('unit-fixture',self.directory,producer='controller',evaluation_id='fixture-eval')
 
     def test_atomic_status_has_pid_run_utc_integer_clock_and_no_temp_leak(self) -> None:
-        """controller独占状态文件，原子替换后无半JSON，返回PID/run而不是进程存在推断。"""
+        """Require controller-owned atomic status with PID, run, UTC and integer clock, without
+        partial JSON or temporary leaks.
+        """
         with patch.object(runtime.time,'monotonic_ns',return_value=123):
             self.context.status(dict(started=True,connected_dpids=['0000000000000003']))
         status = runtime.read_json(self.directory/'controller_status.json')
@@ -69,7 +77,7 @@ class RuntimeCoordinationTests(unittest.TestCase):
         self.assertEqual(list(self.directory.glob('*.tmp')),[])
 
     def test_events_are_complete_run_scoped_and_partial_utf8_tail_waits(self) -> None:
-        """完整事件可读，半行含未完整UTF8也必须等待，不被当成已完成数据。"""
+        """Read complete events and wait for partial lines, including incomplete UTF-8 tails."""
         self.context.emit('ALERT',{'cookie':'x'},'event-fixture',100)
         path = self.directory/'controller_events.jsonl'
         with path.open('ab') as stream:
@@ -79,7 +87,9 @@ class RuntimeCoordinationTests(unittest.TestCase):
         self.assertEqual((events[0]['type'],events[0]['monotonic_ns']),('ALERT',100))
 
     def test_foreign_run_writer_and_corrupt_complete_lines_fail(self) -> None:
-        """不能静默混run/producer或跳过完整坏行，然后声称成功计时。"""
+        """Reject mixed runs, wrong producers and corrupt complete lines instead of silently
+        accepting timing evidence.
+        """
         self.context.emit('ALERT',{},'event-fixture',100)
         path = self.directory/'controller_events.jsonl'
         with self.assertRaises(ValueError):
@@ -94,7 +104,9 @@ class RuntimeCoordinationTests(unittest.TestCase):
             runtime.read_events(path,'unit-fixture')
 
     def test_manifest_environment_run_and_directory_are_checked(self) -> None:
-        """只有manifest匹配、路径在配置results根内才构造控制器context；不抄系统环境。"""
+        """Create controller context only for a matching manifest within the configured results
+        root.
+        """
         self.context.manifest()
         settings = replace(config.MONITORING_SETTINGS,results_directory=str(self.directory))
         env = dict(NETGUARDIAN_RUN_ID='unit-fixture',NETGUARDIAN_RUN_DIR=str(self.directory))
@@ -108,7 +120,7 @@ class RuntimeCoordinationTests(unittest.TestCase):
             runtime.RuntimeContext.from_environment()
 
     def test_listener_requires_listen_address_port_and_owned_inode(self) -> None:
-        """实际proc格式中仅0A LISTEN有效，且controller状态要求socket属于自己的PID。"""
+        """Require proc state 0A LISTEN and a socket inode owned by the controller PID."""
         header = 'sl local_address rem_address st tx_queue tr retrnsmt uid timeout inode\n'
         row = '0: 0100007F:19E9 00000000:0000 0A 0:0 0:0 0 0 0 77 1\n'
         self.assertTrue(runtime.parse_listener_table(header+row,{'77'}))
@@ -119,13 +131,13 @@ class RuntimeCoordinationTests(unittest.TestCase):
         self.assertTrue(runtime.parse_listener_table(header+row.replace('0100007F','00000000')))
 
     def test_stop_control_is_run_scoped_with_command_id(self) -> None:
-        """runner发布控制命令，ACK必须关联同run/command而非文件存在。"""
+        """Correlate stop ACK with the same run and command ID rather than file existence."""
         command = self.context.request_stop_monitoring()
         stored = runtime.read_json(self.directory/'control.json')
         self.assertEqual((stored['command'],stored['command_id'],stored['run_id']),('STOP_MONITORING',command,'unit-fixture'))
 
     def test_csv_append_rejects_header_and_partial_tail(self) -> None:
-        """通用输出只安全追加，既不覆写历史也不拼接损坏尾行。"""
+        """Append safely without overwriting history or joining a corrupt partial CSV tail."""
         path = self.directory/'fixture.csv'
         runtime.append_csv(path,('value',),[dict(value=1)])
         runtime.append_csv(path,('value',),[dict(value=None)])
@@ -138,10 +150,14 @@ class RuntimeCoordinationTests(unittest.TestCase):
 
 
 class OrchestrationTests(unittest.TestCase):
-    """启动失败/清理顺序/功能一次/独立五次均使用fakes，不运行真实Ryu或Mininet。"""
+    """Test startup failures, cleanup ordering, one functional run and five independent runs
+    using fakes.
+    """
 
     def setUp(self) -> None:
-        """建立fresh run以及假时钟；所有runtime/性能输出只在temp。"""
+        """Create a fresh run and fake clock with all runtime and performance outputs in
+        temporary storage.
+        """
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
@@ -154,7 +170,9 @@ class OrchestrationTests(unittest.TestCase):
         patch.object(experiment,'LOGGER',Mock()).start()
 
     def ready_status(self, **changes: object) -> dict:
-        """明确的机器状态夹具，单独的started/进程alive不足以证明ready。"""
+        """Supply explicit machine status; started or process-alive alone does not establish
+        readiness.
+        """
         status = dict(schema_version=1,run_id=self.system.context.run_id,pid=123,monotonic_ns=self.clock(),
                       started=True,listening=True,connected_dpids=[s.dpid for s in config.NETWORK_CONFIG.switches],
                       monitoring_active=True,monitoring_status='RUNNING',last_complete_interval=1,
@@ -163,7 +181,9 @@ class OrchestrationTests(unittest.TestCase):
         return status
 
     def startup_patches(self) -> tuple:
-        """显式替换所有真实资源边界；返回句柄供顺序/清理断言。"""
+        """Replace real resource boundaries explicitly and return handles for order and cleanup
+        assertions.
+        """
         process = Mock(pid=123)
         process.poll.return_value = None
         net = fake_network()
@@ -182,7 +202,7 @@ class OrchestrationTests(unittest.TestCase):
         return process,net,service,popen,build,start,server_start
 
     def test_startup_waits_listener_then_network_dpids_monitoring_then_server(self) -> None:
-        """验证受控Popen参数/本run环境，以及每个startup阶段依赖真实状态字段。"""
+        """Check Popen arguments, run environment and status-dependent startup ordering."""
         process,net,service,popen,build,start,server_start = self.startup_patches()
         trace = []
         build.side_effect = lambda:trace.append('build') or net
@@ -201,7 +221,9 @@ class OrchestrationTests(unittest.TestCase):
         self.assertTrue(self.system.controller_log.closed)
 
     def test_server_start_failure_releases_network_and_controller(self) -> None:
-        """h7 READY失败由既有server接口回收其子进程，runner仍释放已拥有网络/Ryu/log。"""
+        """Let the server interface reclaim its failed child and release the runner-owned
+        network, Ryu and log.
+        """
         process,net,_,_,_,_,server_start = self.startup_patches()
         failure = TimeoutError('fixture server not ready')
         server_start.side_effect = failure
@@ -217,7 +239,9 @@ class OrchestrationTests(unittest.TestCase):
         self.assertTrue(self.system.controller_log.closed)
 
     def test_flow_table_evidence_requires_same_run_cookie_ingress_and_match(self) -> None:
-        """真实schema的临时CSV核对匹配；只有Barrier或其他cookie的规则均不能冒充DROP证据。"""
+        """Require same-run CSV evidence with the correct cookie, ingress and match; Barrier
+        alone is insufficient.
+        """
         alert = dict(data=dict(cookie='0xunit',ingress_dpid=config.NETWORK_CONFIG.switches[-1].dpid))
         self.assertFalse(experiment._mitigation_rule_observed(self.system,alert))
         row = dict.fromkeys(monitoring.FLOW_COLUMNS,'')
@@ -238,7 +262,7 @@ class OrchestrationTests(unittest.TestCase):
             experiment._mitigation_rule_observed(self.system,alert)
 
     def test_process_started_without_machine_ready_times_out_before_network(self) -> None:
-        """进程存在不能代替listener/status；超时必须清理，不允许启动Mininet。"""
+        """Time out and clean up before Mininet starts when listener/status readiness is missing."""
         _,_,_,_,build,_,server_start = self.startup_patches()
         with patch.object(experiment,'_status',return_value=None),self.assertRaises(TimeoutError):
             experiment.start_system(self.system)
@@ -248,7 +272,9 @@ class OrchestrationTests(unittest.TestCase):
         self.assertTrue(self.system.controller_log.closed)
 
     def test_controller_start_failure_and_early_exit_do_not_build_network(self) -> None:
-        """Popen异常或已退出的Ryu都不是就绪，不改系统服务、不安装依赖。"""
+        """Reject Popen failure or early Ryu exit without changing services or installing
+        dependencies.
+        """
         process,_,_,popen,build,_,_ = self.startup_patches()
         failure = OSError('fixture spawn failed')
         popen.side_effect = failure
@@ -264,7 +290,9 @@ class OrchestrationTests(unittest.TestCase):
         build.assert_not_called()
 
     def test_network_failure_keeps_original_when_cleanup_also_fails(self) -> None:
-        """已有net的start失败会清理该net；二次stop异常只记录，不能覆盖原异常对象。"""
+        """Clean up a network whose start failed and preserve the original exception if stop also
+        fails.
+        """
         _,net,_,_,_,start,_ = self.startup_patches()
         original = RuntimeError('fixture original network start')
         start.side_effect = original
@@ -278,7 +306,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertTrue(self.system.controller_log.closed)
 
     def test_build_failure_has_no_unknown_network_to_stop(self) -> None:
-        """build未返回句柄时交由topology内部清理；runner不假装拥有未知网络。"""
+        """Leave failed construction cleanup to topology when no network handle was returned."""
         _,_,_,_,build,_,_ = self.startup_patches()
         build.side_effect = OSError('fixture partial build')
         with patch.object(experiment,'_status',return_value=self.ready_status()), \
@@ -287,7 +315,7 @@ class OrchestrationTests(unittest.TestCase):
         stop.assert_not_called()
 
     def test_missing_dpids_or_monitor_samples_are_not_ready(self) -> None:
-        """配置roster不能缩小成在线子集；旧完整采样也不能让失效监控假装ready。"""
+        """Require the full configured DPID roster and current monitoring samples."""
         self.system.controller = Mock(pid=123)
         for changes in (dict(connected_dpids=['0000000000000001']),dict(monitoring_active=False),
                         dict(last_complete_interval=None),dict(last_complete_monotonic_ns=-10_000_000_000),dict(listening=False)):
@@ -295,7 +323,7 @@ class OrchestrationTests(unittest.TestCase):
                 self.assertFalse(experiment._ready(self.system))
 
     def test_foreign_stale_or_future_status_not_accepted(self) -> None:
-        """状态同时核对run/PID/clock，新进程不能读取前一次已完成文件当就绪。"""
+        """Check run, PID and clock to reject foreign, stale or future status."""
         self.system.controller = Mock(pid=123)
         for changes,raises in ((dict(run_id='wrong'),True),(dict(pid=999),True),
                                (dict(monotonic_ns=99_000_000_000),False),(dict(monotonic_ns=0),False)):
@@ -310,14 +338,18 @@ class OrchestrationTests(unittest.TestCase):
                 self.assertIsNone(experiment._status(self.system))
 
     def test_cleanup_order_attempts_all_and_is_idempotent(self) -> None:
-        """traffic -> h7 -> monitor -> net -> Ryu -> files；某一步失败也尝试后续所有步骤。"""
+        """Attempt idempotent cleanup in traffic, h7, monitor, network, Ryu and file order
+        despite individual failures.
+        """
         trace = []
         job = SimpleNamespace(stop=lambda:trace.append('traffic'))
         self.system.jobs = [('fixture',job)]
         self.system.server,self.system.network,self.system.controller = object(),object(),object()
         self.system.controller_log = SimpleNamespace(close=lambda:trace.append('files'))
         def server_stop(handle: object) -> None:
-            """模拟次要server清理错误，主测试检查其余资源仍被处理。"""
+            """Inject a secondary server cleanup failure and check that remaining resources are
+            still handled.
+            """
             trace.append('server')
             raise OSError('fixture close')
         with patch.object(experiment.tcp_server,'stop_server',side_effect=server_stop), \
@@ -330,7 +362,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(len(errors),1)
 
     def test_graceful_controller_stop_escalates_only_after_timeout(self) -> None:
-        """先SIGINT有序close；仅等待失败才terminate/kill，成功时不强杀。"""
+        """Try orderly SIGINT shutdown before escalating to terminate or kill after timeout."""
         process = Mock()
         process.poll.return_value = None
         experiment._stop_controller(process)
@@ -344,7 +376,7 @@ class OrchestrationTests(unittest.TestCase):
         process.kill.assert_called_once()
 
     def test_monitor_stop_waits_correct_control_ack(self) -> None:
-        """监控stop必须关联命令ID，不能直接关闭net后假装已停采样。"""
+        """Wait for the matching monitor-stop command ACK before tearing down the network."""
         self.system.controller = Mock(pid=123)
         self.system.controller.poll.return_value = None
         statuses = [self.ready_status(),
@@ -358,7 +390,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertGreater(self.clock(),1_000_000_000)
 
     def test_monitor_stop_rejects_wrong_command_ack_until_timeout(self) -> None:
-        """T5-01：本run停止状态若ACK属于旧命令，也不能声称新停止命令已确认。"""
+        """Check T5-01: an ACK for an older command cannot confirm the current stop request."""
         self.system.controller = Mock(pid=123)
         self.system.controller.poll.return_value = None
         wrong = self.ready_status(control_ack='old-command',monitoring_active=False,monitoring_status='STOPPED')
@@ -368,7 +400,9 @@ class OrchestrationTests(unittest.TestCase):
             experiment._stop_monitoring(self.system)
 
     def test_monitor_error_is_not_a_successful_stop(self) -> None:
-        """监控已停止但ERROR也必须使清理失败可见，不能给五次完整评价放行。"""
+        """Expose monitoring ERROR during cleanup rather than accepting a complete five-run
+        evaluation.
+        """
         self.system.controller = Mock(pid=123)
         self.system.controller.poll.return_value = None
         with patch.object(experiment,'_status',return_value=self.ready_status(monitoring_active=False,monitoring_status='ERROR')), \
@@ -376,7 +410,7 @@ class OrchestrationTests(unittest.TestCase):
             experiment._stop_monitoring(self.system)
 
     def test_fresh_run_directory_is_never_reused(self) -> None:
-        """同名run路径拒绝复用，新的run拥有不同UUID和独立manifest。"""
+        """Reject reuse of a run directory and require a fresh UUID and manifest."""
         with self.assertRaises(FileExistsError):
             experiment.create_run(self.directory,'run_fixture',self.settings,'eval-fixture')
         other = experiment.create_run(self.directory,'run_other',self.settings,'eval-fixture')
@@ -384,10 +418,14 @@ class OrchestrationTests(unittest.TestCase):
         self.assertNotEqual(other.context.directory,self.system.context.directory)
 
     def test_all_mode_functional_once_then_five_independent_state_objects(self) -> None:
-        """all模式功能一次，随后五次fresh资源/UUID/目录；不复用累计控制器或IDS对象。"""
+        """Run functionality once, then create five independent resource owners, UUIDs and
+        directories in all mode.
+        """
         trace,objects = [],[]
         def execute(system: experiment.SystemResources, index: int, functional: bool = False) -> experiment.RunResult:
-            """明确替身执行，不生成网络证据；记录每次全新拥有者及状态。"""
+            """Record fresh ownership and state using an explicit execution double, without
+            network evidence.
+            """
             system.controller,system.network,system.server = object(),object(),object()
             objects.append((system,system.controller,system.network,system.server))
             trace.append((system.context.directory.name,index,functional))
@@ -403,9 +441,13 @@ class OrchestrationTests(unittest.TestCase):
         self.assertTrue(report['valid_five_run_evaluation'])
 
     def test_failed_run_remains_visible_and_prevents_summary_means(self) -> None:
-        """五次中一次缺Barrier也保留该行，不悄悄计算其余四次的均值。"""
+        """Retain a failed run row and withhold summary means if any of five runs lacks Barrier
+        evidence.
+        """
         def execute(system: experiment.SystemResources, index: int, functional: bool = False) -> experiment.RunResult:
-            """第二次人为失败，其余合成值仅在temp验证汇总。"""
+            """Fail the second fixture run and keep all synthetic summary values in temporary
+            storage.
+            """
             if index == 2:
                 return experiment.RunResult(system.context.run_id,index,str(system.context.directory),'FAILED',error='fixture missing Barrier')
             return experiment.RunResult(system.context.run_id,index,str(system.context.directory),'COMPLETE',
@@ -418,7 +460,9 @@ class OrchestrationTests(unittest.TestCase):
         self.assertTrue(all(row['mean'] is None for row in report['summary']))
 
     def test_functional_failure_records_not_run_performance_attempts(self) -> None:
-        """功能前置失败时不启动性能网络，但仍显式列出五个NOT_RUN而非伪称完成。"""
+        """Record five explicit NOT_RUN attempts without launching performance networks after
+        functional failure.
+        """
         with patch.object(experiment,'_execute_run',side_effect=lambda system,index,functional=False:
                           experiment.RunResult(system.context.run_id,index,str(system.context.directory),'FAILED',error='fixture functional failed')) as execute:
             report = experiment.run_evaluation('all',self.settings,self.directory)
@@ -427,7 +471,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(report['status'],'INCOMPLETE')
 
     def test_nonfive_requested_runs_are_trials_not_valid_coursework_evaluation(self) -> None:
-        """允许配置run数，但3次不发布声称五次课程评价的mean。"""
+        """Allow trial run counts while withholding coursework five-run means for three runs."""
         with patch.object(experiment,'_execute_run',side_effect=lambda system,index,functional=False:
                           experiment.RunResult(system.context.run_id,index,str(system.context.directory),'COMPLETE',
                                                average_rtt_ms=1,active_openflow_flows=2,intrusion_detection_time_ms=100,mitigation_response_time_ms=5)):
@@ -436,7 +480,9 @@ class OrchestrationTests(unittest.TestCase):
         self.assertFalse(report['valid_five_run_evaluation'])
 
     def test_windows_and_invalid_cli_do_not_launch_any_resources(self) -> None:
-        """Windows真实入口拒绝；--help/非法runs在启动前退出，不创建运行结果。"""
+        """Reject Windows execution and invalid CLI input before resource startup or result
+        creation.
+        """
         with patch.object(experiment.sys,'platform','win32'),self.assertRaises(RuntimeError):
             experiment._ensure_course_environment()
         with patch.object(experiment,'run_evaluation') as run,patch('sys.stderr',new=io.StringIO()),self.assertRaises(SystemExit):
@@ -447,7 +493,9 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(help_exit.exception.code,0)
 
     def test_pure_import_has_no_process_or_framework_side_effect(self) -> None:
-        """T5-01：预载标准库后禁止框架/Popen，兼容Python3.8的uuid平台探测。"""
+        """Check T5-01 import purity after preloading standard libraries, accounting for Python
+        3.8 UUID platform probing.
+        """
         code = """
 # Python3.8 uuid会借platform执行uname -p；先完成标准库探测，再隔离项目导入。
 # 不放行任何被测项目的Popen，也不把标准库探测误判为启动Ryu/Mininet。
@@ -476,10 +524,14 @@ else:
 
 
 class WorkflowTests(unittest.TestCase):
-    """实际流程函数使用内存观测替身，专门检查顺序、缺证据失败和原始异常保留。"""
+    """Exercise real workflow branches with in-memory observations to check ordering, missing
+    evidence and original errors.
+    """
 
     def setUp(self) -> None:
-        """创建独立临时run，测量时钟均可控，不调用真实启动接口。"""
+        """Create an independent temporary run with controlled measurement clocks and no real
+        startup calls.
+        """
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
@@ -495,7 +547,7 @@ class WorkflowTests(unittest.TestCase):
         patch.object(experiment,'LOGGER',Mock()).start()
 
     def traffic_result(self, success: bool = True, output: str = '') -> traffic.TrafficResult:
-        """只为控制流建立标明fixture的汇总，不代表真实网络测量。"""
+        """Create an explicitly labelled traffic summary fixture for control-flow checks only."""
         return traffic.TrafficResult('tcp','fixture',ended_at='fixture',attempts=2,
                                      successful_connections=1 if success else 0,failed_connections=0 if success else 2,
                                      messages_sent=2 if success else 0,
@@ -503,7 +555,7 @@ class WorkflowTests(unittest.TestCase):
 
     def functional_patches(self, blocked_connects: bool = False, low_alert: bool = False,
                            blocked_bind_failure: bool = False) -> list:
-        """按阶段切换模拟事件，保留完整verify_functionality函数实际分支。"""
+        """Vary simulated events by stage while retaining real verify_functionality branches."""
         trace,events = [],[]
         patch.object(experiment,'_verify_nodes',side_effect=lambda system:trace.append('nodes')).start()
         patch.object(experiment,'_ready',return_value=True).start()
@@ -512,7 +564,9 @@ class WorkflowTests(unittest.TestCase):
         patch.object(experiment,'_monitoring_evidence',return_value=True).start()
         patch.object(experiment,'_mitigation_rule_observed',return_value=True).start()
         def traffic_step(system: Any, name: str, *args: Any) -> traffic.TrafficResult:
-            """按名字提供成功/阻断fixture，低速异常仅用于失败路径测试。"""
+            """Supply named allowed/blocked fixtures and a low-rate error for failure-path
+            testing.
+            """
             trace.append(name)
             if name == 'low' and low_alert:
                 events.append(sample_event('ALERT',self.clock(),{}))
@@ -526,13 +580,13 @@ class WorkflowTests(unittest.TestCase):
         alert = sample_event('ALERT',5_000_000_000,{'cookie':'fixture-cookie'})
         barrier = sample_event('BARRIER_CONFIRMED',5_100_000_000,{'cookie':'fixture-cookie'})
         def high(system: Any) -> tuple:
-            """只在低速验证结束后出现高流量告警/Barrier。"""
+            """Emit high-traffic ALERT and Barrier only after low-rate validation finishes."""
             trace.append('high')
             events.extend([alert,barrier])
             return 4_500_000_000,alert,barrier
         patch.object(experiment,'_high_rate',side_effect=high).start()
         def wait(system: Any, predicate: Any, description: str, timeout: Any = None) -> Any:
-            """推进settlement/expiry状态，不执行真实等待。"""
+            """Advance settlement and expiry state without real waiting."""
             trace.append(description)
             if description == 'low-rate no-alert settlement':
                 self.clock.sleep(20)
@@ -546,7 +600,9 @@ class WorkflowTests(unittest.TestCase):
         return trace
 
     def test_complete_functional_sequence_uses_policy_probes_not_pingall(self) -> None:
-        """一次流程包含h1/h3允许、h6拒绝/非保护允许、低/高、合法连续性和恢复。"""
+        """Cover h1/h3 allowance, h6 denial and other-host access, low/high traffic, legitimate
+        continuity and recovery.
+        """
         trace = self.functional_patches()
         report = experiment.verify_functionality(self.system)
         self.assertEqual(report['status'],'COMPLETE')
@@ -559,26 +615,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('pingall',str(trace))
 
     def test_functional_block_or_low_rate_failure_is_not_passed(self) -> None:
-        """实际看到h8仍连接成功即失败，低速告警也不能忽略继续声称功能完成。"""
+        """Fail when h8 still connects or low-rate traffic triggers an alert."""
         self.functional_patches(blocked_connects=True)
         with self.assertRaisesRegex(RuntimeError,'阻断'):
             experiment.verify_functionality(self.system)
 
     def test_local_bind_error_cannot_pass_as_observed_h8_blocking(self) -> None:
-        """T5-07：即使attempts>0且connected=0，本地bind错误也不是DROP生效证据。"""
+        """Check T5-07: attempts greater than zero with no connections do not prove DROP when a
+        local bind fails.
+        """
         self.functional_patches(blocked_bind_failure=True)
         with self.assertRaisesRegex(RuntimeError,'阻断'):
             experiment.verify_functionality(self.system)
 
     def test_low_rate_alert_stops_before_high_test(self) -> None:
-        """低速settlement发现告警后终止，不能用之后的high成功掩盖该失败。"""
+        """Stop on a low-rate settlement alert rather than masking failure with later high-rate
+        success.
+        """
         trace = self.functional_patches(low_alert=True)
         with self.assertRaisesRegex(RuntimeError,'低速'):
             experiment.verify_functionality(self.system)
         self.assertNotIn('high',trace)
 
     def test_attack_event_matching_requires_target_and_same_barrier_cookie(self) -> None:
-        """同run的无关/早期告警不能拿来缩短当前检测时间；Barrier必须匹配事件/cookie。"""
+        """Match the current target, event and Barrier cookie; unrelated or earlier alerts cannot
+        shorten detection time.
+        """
         source,destination = config.host_ip('h8'),config.host_ip('h7')
         data = dict(source_ip=source,destination_ip=destination,cookie='fixture-cookie',measured_new_flow_rate=10,threshold_new_flows_per_s=5)
         alert = sample_event('ALERT',2_000_000_000,data)
@@ -589,7 +651,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(observed,(alert,barrier))
 
     def test_missing_barrier_times_out_instead_of_using_send_event(self) -> None:
-        """只有ALERT/Flow_Mod请求而没有Barrier时必须缺项失败，不计算假响应时间。"""
+        """Fail on missing Barrier instead of treating ALERT or Flow_Mod submission as
+        confirmation.
+        """
         data = dict(source_ip=config.host_ip('h8'),destination_ip=config.host_ip('h7'),cookie='x',
                     measured_new_flow_rate=10,threshold_new_flows_per_s=5)
         alert = sample_event('ALERT',2_000_000_000,data)
@@ -599,7 +663,9 @@ class WorkflowTests(unittest.TestCase):
             experiment._await_attack_events(self.system,1_000_000_000)
 
     def test_performance_workflow_measures_rtt_before_abnormal_and_saves_samples(self) -> None:
-        """实际evaluate_run函数先正常h1 RTT，再高流量计时，成功原始样本写temp。"""
+        """Measure normal h1 RTT before abnormal traffic and save successful raw samples in
+        temporary storage.
+        """
         ping = self.traffic_result(output='icmp_seq=1 time=1.0 ms\nicmp_seq=3 time=3.0 ms\n3 packets transmitted, 2 received\n')
         alert = sample_event('ALERT',2_000_000_000,{'cookie':'x'})
         barrier = sample_event('BARRIER_CONFIRMED',2_200_000_000,{'cookie':'x'})
@@ -616,7 +682,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue((self.system.context.directory/'rtt_samples.csv').exists())
 
     def test_failed_rtt_blocks_performance_attack_and_has_no_zero_mean(self) -> None:
-        """无成功RTT时该run不可开始高流量测量，缺值不是0。"""
+        """Prevent attack measurement without successful RTT samples and preserve missing values
+        rather than zero.
+        """
         ping = self.traffic_result(False,'5 packets transmitted, 0 received')
         result = experiment.RunResult(self.system.context.run_id,1,str(self.system.context.directory))
         with patch.object(experiment,'_traffic',return_value=ping),patch.object(experiment,'_high_rate') as high,self.assertRaises(RuntimeError):
@@ -626,7 +694,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result.rtt_failed_probes,5)
 
     def test_launch_records_runner_clock_and_reserves_nonoverlapping_job_ports(self) -> None:
-        """runner launch起点独立保留，后续同run任务从前次预留末端开始而非端口重用。"""
+        """Keep the runner launch timestamp and reserve nonoverlapping source-port ranges for
+        successive jobs.
+        """
         first = SimpleNamespace(reserved_until=20010,launched_monotonic_ns=self.clock()+10)
         second = SimpleNamespace(reserved_until=20030,launched_monotonic_ns=self.clock()+20)
         with patch.object(experiment,'_ready',return_value=True), \
@@ -641,7 +711,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(events[0]['data']['host_dispatch_monotonic_ns'],started+10)
 
     def test_execute_run_preserves_original_failure_and_cleanup_errors(self) -> None:
-        """测量异常是主错误，清理异常单列；没有快照不捏造active指标。"""
+        """Preserve measurement errors, list cleanup errors separately and never invent active
+        entries without a snapshot.
+        """
         with patch.object(experiment,'start_system'),patch.object(experiment,'evaluate_run',side_effect=RuntimeError('fixture primary')), \
              patch.object(experiment,'cleanup',return_value=['fixture cleanup']),patch.object(experiment,'_events',return_value=[]):
             result = experiment._execute_run(self.system,1)
@@ -652,10 +724,10 @@ class WorkflowTests(unittest.TestCase):
 
 
 class AsyncTrafficTests(unittest.TestCase):
-    """必要异步适配器测试，仍只用假Host/socket，不在Windows生成真实流量。"""
+    """Test asynchronous adapters using fake Host/socket objects without real Windows traffic."""
 
     def test_wait_keeps_cleanup_failure_on_repeated_calls(self) -> None:
-        """T5-01：worker有JSON但清理失败时，重复wait必须仍报原错误，不能变成成功结果。"""
+        """Check T5-01: repeated wait retains a cleanup error even when worker JSON exists."""
         process = Mock(returncode=0,stdout=io.StringIO(),stderr=io.StringIO())
         result = traffic.TrafficResult('tcp','fixture')
         process.communicate.return_value = (json.dumps(asdict(result)),'')
@@ -669,7 +741,9 @@ class AsyncTrafficTests(unittest.TestCase):
         self.assertTrue(process.stdout.closed)
 
     def test_async_job_custom_ports_and_cached_result(self) -> None:
-        """start只返回拥有句柄，wait解析同一worker，重复stop不重复发信号。"""
+        """Return an owned handle from start, parse one worker in wait and avoid repeated stop
+        signals.
+        """
         expected = traffic.TrafficResult('high-rate-tcp','fixture',ended_at='fixture',attempts=4)
         process = Mock(returncode=0)
         process.poll.return_value = 0
@@ -684,7 +758,9 @@ class AsyncTrafficTests(unittest.TestCase):
         process.communicate.assert_called_once()
 
     def test_graceful_async_stop_drains_json_before_waiting(self) -> None:
-        """SIGTERM后用communicate排空大JSON，不先wait造成子进程管道堵塞。"""
+        """Drain potentially large JSON with communicate after SIGTERM before waiting for child
+        exit.
+        """
         result = traffic.TrafficResult('high-rate-tcp','fixture',ended_at='fixture',interrupted=True)
         process = Mock(returncode=0)
         process.poll.side_effect = [None,0]
@@ -696,7 +772,9 @@ class AsyncTrafficTests(unittest.TestCase):
         process.wait.assert_not_called()
 
     def test_custom_source_port_budget_is_validated_before_launch(self) -> None:
-        """越界/预算溢出或非逐连接模式使用预留参数都在Host.popen之前失败。"""
+        """Reject invalid source ports, exhausted budgets and reserved options in incompatible
+        modes before Host.popen.
+        """
         host = SimpleNamespace(name='h8',popen=Mock())
         for mode,start in (('high-rate-tcp',19999),('high-rate-tcp',60999),('tcp',20000)):
             with self.subTest(mode=mode,start=start),self.assertRaises(ValueError):
@@ -704,7 +782,9 @@ class AsyncTrafficTests(unittest.TestCase):
         host.popen.assert_not_called()
 
     def test_worker_uses_requested_distinct_source_port_start(self) -> None:
-        """低/高/探测切换后仍按本次预留起点逐个新端口，不退回默认20000。"""
+        """Allocate distinct source ports from each job reservation instead of reverting to
+        20000.
+        """
         clock,clients = SecondsClock(),[FakeSocket() for _ in range(4)]
         options = SimpleNamespace(mode='high-rate-tcp',source='h8',destination='h7',rate=2,duration=2,
                                   port=5001,payload_size=8,source_port_start=21000)
@@ -715,10 +795,14 @@ class AsyncTrafficTests(unittest.TestCase):
 
 
 class ControllerRuntimeTests(unittest.TestCase):
-    """实际controller增量集成使用旧Ryu API替身；status/journal只写临时run。"""
+    """Test controller/runtime integration with Ryu API doubles and temporary status/journal
+    files.
+    """
 
     def setUp(self) -> None:
-        """构造启用runtime的app，listener判断和clock显式mock，不触碰真实/proc。"""
+        """Create a runtime-enabled app with mocked listener checks and clock, without real /proc
+        access.
+        """
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
@@ -733,7 +817,9 @@ class ControllerRuntimeTests(unittest.TestCase):
         self.app.logger = Mock()
 
     def test_start_status_is_machine_readable_and_dpids_are_actual(self) -> None:
-        """只started/listening还没有三个switch；每个实际features事件才加入DPID状态。"""
+        """Add DPIDs only after actual features handler calls, not merely started/listening
+        status.
+        """
         self.app.start()
         status = runtime.read_json(self.directory/'controller_status.json')
         self.assertEqual(status['connected_dpids'],[])
@@ -746,7 +832,9 @@ class ControllerRuntimeTests(unittest.TestCase):
         self.module.hub.spawn.assert_called_once()
 
     def test_stop_control_ack_precedes_network_teardown(self) -> None:
-        """已有协程接受同run STOP，写ACK/STOPPED后结束，不另建线程或伪造采样。"""
+        """Handle same-run STOP in the existing coroutine and write ACK/STOPPED before network
+        teardown.
+        """
         self.app.start()
         command = self.context.request_stop_monitoring()
         with patch.object(self.app,'_request_statistics') as request:
@@ -758,7 +846,9 @@ class ControllerRuntimeTests(unittest.TestCase):
         self.assertEqual(events[-1]['type'],'MONITORING_STOPPED')
 
     def test_runtime_monitoring_writes_into_run_and_emits_complete_network_snapshot(self) -> None:
-        """复用真实Monitor产生完整行，controller记录run级CSV/entry快照，schema不复制。"""
+        """Use the real Monitor to write complete run-scoped CSV rows and network entry
+        snapshots.
+        """
         monitor = monitoring.Monitor(run_id=self.context.run_id)
         monitor.begin_interval((1,2,3),0)
         for dpid in (1,2,3):
@@ -770,7 +860,7 @@ class ControllerRuntimeTests(unittest.TestCase):
         self.app.monitoring.interval_id = 1
         self.app._monitor_running = True
         def sleep(seconds: float) -> None:
-            """一次采样后结束假协程，不使用实际时间等待。"""
+            """End the fake coroutine after one sample without real waiting."""
             self.clock.sleep(seconds)
             if self.clock.ns >= 3_000_000_000:
                 self.app._monitor_running = False
@@ -786,7 +876,9 @@ class ControllerRuntimeTests(unittest.TestCase):
         self.assertEqual(self.app._results_directory(),self.directory)
 
     def test_alert_and_barrier_journal_capture_ns_at_callback_with_shared_event_id(self) -> None:
-        """ns是事件现场捕获，不从float秒乘回；两进程可按同event/cookie做指定差值。"""
+        """Capture integer nanoseconds at callbacks and correlate processes by the shared event
+        ID and cookie.
+        """
         dp = FakeDatapath(3)
         self.app.switch_features_handler(SimpleNamespace(msg=SimpleNamespace(datapath=dp)))
         self.clock.ns = 2_000_000_000
@@ -804,7 +896,9 @@ class ControllerRuntimeTests(unittest.TestCase):
         self.assertEqual(experiment.timing_metrics(1_000_000_000,alert,barrier)['mitigation_response_time_ms'],200)
 
     def test_runtime_settings_change_poll_and_ids_windows_without_touching_old_defaults(self) -> None:
-        """CLI窗口/轮询分别传递；未启用runtime时Phase4默认5/2仍不变。"""
+        """Pass CLI polling and IDS windows independently while retaining Phase 4 defaults of 5/2
+        without runtime.
+        """
         self.context.settings = replace(config.EXPERIMENT_SETTINGS,ids_interval_s=4,poll_interval_s=0.5)
         with patch.object(self.module.RuntimeContext,'from_environment',return_value=self.context):
             app = self.module.NetGuardianController()

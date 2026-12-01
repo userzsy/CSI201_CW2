@@ -1,9 +1,11 @@
-"""Task 3 纯标准库统计收集、CSV 与 SVG（PDF pp.3-4，T3-06..12）。
+"""Collect Task 3 statistics and produce CSV/SVG using the standard library (PDF pp.3-4,
+T3-06..12).
 
-controller.py 唯一拥有 Ryu handlers/轮询；本模块按 DPID/kind/XID 组装 multipart。
-固定 required roster 与在线子集分离（审计 F-06）。未完整回复不当作零值，累积
-flow counter 只是快照；流量图只用 host-facing RX byte delta，不重复合并链路观察。
-导入/构造无文件副作用；只有显式 record_csv/generate_graphs 才写文件，无 IDS。
+controller.py owns Ryu handlers/polling; this module correlates multipart replies by
+DPID/kind/XID. Keep the required roster separate from online switches (F-06). Incomplete
+replies are not zero. Flow counters are cumulative snapshots; volume uses only host-facing
+RX-byte deltas, avoiding repeated inter-switch observations. Import/construction writes
+nothing; only record_csv/generate_graphs write files. This module implements no IDS.
 """
 
 import argparse
@@ -39,10 +41,11 @@ CSV_SCHEMAS = {"flow_stats.csv": FLOW_COLUMNS, "port_stats.csv": PORT_COLUMNS,
 
 
 def network_active_snapshot(interval_rows: list) -> dict:
-    """复用已排除 table-miss 的 switch-local 计数；仅完整配置 roster 才有网络总数。
+    """Aggregate switch-local non-table-miss counts only for a complete configured roster.
 
-    返回完整标志/各交换机计数/总数；重复或非法完整行抛 ValueError，不用缺失值补0。
-    Task 5 与现有图表共用此处，不再次按逻辑 TCP tuple 去重实际交换机条目。
+    Return completeness, per-switch counts and network total. Duplicate/invalid complete rows
+    raise ValueError; missing counts are not zero. Task 5 and graphs share this aggregation
+    without deduplicating actual entries by logical TCP tuple.
     """
     required = {f"{int(s.dpid,16):016x}" for s in config.NETWORK_CONFIG.switches}
     counts, seen = {}, set()
@@ -67,12 +70,14 @@ def network_active_snapshot(interval_rows: list) -> dict:
 
 
 def _utc() -> str:
-    """记录 UTC 时区时间；增量计算只用同一进程的 monotonic 时间。"""
+    """Return UTC display time; counter deltas use the same process's monotonic clock."""
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _duration(record: Any) -> float:
-    """将 OpenFlow duration_sec/nsec 合成秒；负数或非法纳秒抛 ValueError。"""
+    """Convert OpenFlow seconds/nanoseconds to seconds; reject negative/invalid components with
+    ValueError.
+    """
     seconds, nanos = record.duration_sec, record.duration_nsec
     if type(seconds) is not int or type(nanos) is not int or seconds < 0 or not 0 <= nanos < 1_000_000_000:
         raise ValueError("无效 OpenFlow duration")
@@ -80,16 +85,17 @@ def _duration(record: Any) -> float:
 
 
 def _counter(value: int) -> Optional[int]:
-    """OF 全 1 表示计数器不支持，写空值而非巨量流量；其余值须为合法 uint64。"""
+    """Return None for unsupported all-ones OpenFlow counters; otherwise require a valid uint64."""
     if type(value) is not int or not 0 <= value <= 0xFFFFFFFFFFFFFFFF:
         raise ValueError("无效 OpenFlow counter")
     return None if value == 0xFFFFFFFFFFFFFFFF else value
 
 
 def host_ports() -> dict:
-    """无参数，从Phase1链路返回 {DPID int: host-facing端口set}，无状态变化/I/O。
+    """Return {DPID int: host-facing port set} from configured links, without state or I/O.
 
-    T3-07/12：仅这些接入端口参与流量图，排除重复观察的交换机间链路。
+    Only these access ports contribute to traffic-volume graphs; exclude inter-switch links
+    that would repeat observations (T3-07/12).
     """
     switches = {s.name: int(s.dpid, 16) for s in config.NETWORK_CONFIG.switches}
     hosts = {h.name for h in config.NETWORK_CONFIG.hosts}
@@ -104,7 +110,7 @@ def host_ports() -> dict:
 
 @dataclass
 class _Reply:
-    """单一 DPID/kind/request 的分片状态；最后一片前 complete 为 False。"""
+    """Track one DPID/kind/request's multipart state; complete stays False until the final part."""
 
     xid: int
     records: list = field(default_factory=list)
@@ -113,15 +119,19 @@ class _Reply:
 
 
 class Monitor:
-    """单轮询周期状态机；一次只允许一个 interval，因此截止后迟到片不会混入下一轮。
+    """Own one polling interval at a time so deadline-expired replies cannot enter the next
+    interval.
 
-    required/selected 来自完整配置；connected 是每周期在线子集。previous 保存端口
-    的连续样本而非全网流量；disconnect、missing reply/port 和 reset 打断可比性。
+    required/selected come from complete configuration; connected is the online subset.
+    previous holds consecutive port samples, not network-wide volume. Disconnection, missing
+    replies/ports and counter resets break comparability.
     """
 
     def __init__(self, settings: config.MonitoringSettings = config.MONITORING_SETTINGS,
                  run_id: Optional[str] = None) -> None:
-        """校验设置并建立内存表，无 Ryu/文件 I/O；非法间隔抛 ValueError。"""
+        """Validate intervals and initialize memory; invalid settings raise ValueError without
+        Ryu/file I/O.
+        """
         if (not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
                     for v in (settings.poll_interval_s, settings.reply_timeout_s))
                 or settings.reply_timeout_s >= settings.poll_interval_s):
@@ -136,10 +146,11 @@ class Monitor:
         self.disconnected = set()
 
     def begin_interval(self, connected_dpids: Any, now: Optional[float] = None) -> None:
-        """用 connected_dpids 在线集合与可选monotonic秒 now 建立全roster周期，返回None。
+        """Begin a full-roster interval from connected_dpids and optional monotonic now; return
+        None.
 
-        已有活动周期抛RuntimeError；更新deadline/replies内存状态，不发请求或写盘。
-        T3-06/08要求离线交换机仍保留在required roster。
+        An active prior interval raises RuntimeError. Update deadlines/reply memory only,
+        without requests or disk writes. Offline switches remain required (T3-06/08).
         """
         if self.active:
             raise RuntimeError("上一监控周期尚未 finalize")
@@ -152,9 +163,11 @@ class Monitor:
         self.replies = {}
 
     def register_request(self, dpid: int, kind: str, xid: int) -> None:
-        """在发送前登记 dpid/kind(flow或port)/xid，返回None，只更新内存关联表。
+        """Register dpid/kind(flow or port)/xid before sending; return None and update memory
+        only.
 
-        非活动/非在线/非法kind或重复请求抛ValueError，避免T3-06/07分片混入其他请求。
+        Inactive/offline/invalid/duplicate requests raise ValueError, preventing multipart
+        replies from being mixed across requests (T3-06/07).
         """
         if not self.active or dpid not in self.connected or kind not in ("flow", "port"):
             raise ValueError("request 不属于当前在线周期")
@@ -165,10 +178,12 @@ class Monitor:
 
     def receive(self, dpid: int, kind: str, xid: int, records: Any, more: bool,
                 now: Optional[float] = None) -> bool:
-        """组装同 request 的 multipart；返回是否接纳，迟到/重复/错 XID 返回 False。
+        """Assemble matching multipart replies; return False for late, duplicate or wrong-XID
+        data.
 
-        仅最后一片置 complete；此处不写 CSV、不发送请求、不产生检测决策。
-        dpid/kind/xid关联请求，records为本片条目，more表示还有后续片，now为可选秒时钟。
+        dpid/kind/xid identify the request, records holds this part, more indicates another
+        part, and optional now uses monotonic seconds. Only the final part sets complete. Do
+        not write CSV, send requests or make detection decisions here.
         """
         sample_time = time.monotonic() if now is None else now
         reply = self.replies.get((dpid, kind))
@@ -181,16 +196,19 @@ class Monitor:
         return True
 
     def disconnect(self, dpid: int) -> None:
-        """使 dpid 的旧端口基线失效并标记当前周期断连，返回None，只修改内存。
+        """Invalidate dpid port baselines and mark this interval disconnected; return None.
 
-        T3-08/12：重连后不得跨缺口计算delta，也不能把缺少一个交换机当完整网络。
+        Update memory only. Never derive deltas across gaps or call a missing-switch snapshot
+        complete (T3-08/12).
         """
         self.previous = {key: value for key, value in self.previous.items() if key[0] != dpid}
         if self.active:
             self.disconnected.add(dpid)
 
     def _flows(self, records: list, identity: dict) -> list:
-        """归一化完整 flow 回复；稳定 ID 区分规则，table-miss 用角色三条件识别。"""
+        """Normalize complete flow replies, assign stable entry IDs and identify table-miss by
+        its three role conditions.
+        """
         rows, seen = [], set()
         for record in records:
             match = dict(record.match.items())
@@ -218,9 +236,11 @@ class Monitor:
         return rows
 
     def _ports(self, dpid: int, reply: _Reply, identity: dict) -> list:
-        """原始 port counters 全保留；仅相邻、递增、未 reset 样本产生 byte delta。
+        """Retain raw port counters and derive byte deltas only across consecutive increasing
+        samples.
 
-        不把首次/重置/missing 当 0；port duration 回退或任一受支持 counter 下降也重置。
+        First/reset/missing samples are not zero. A decreasing port duration or any supported
+        counter also resets the baseline.
         """
         rows, seen, current = [], set(), {}
         for record in reply.records:
@@ -247,18 +267,20 @@ class Monitor:
             rows.append(dict(identity, sample_mono_s=reply.sample_time, port_no=port, **values,
                              duration_s=duration, host_facing=port in self.selected[dpid],
                              delta_rx_bytes=rx, delta_tx_bytes=tx, delta_elapsed_s=elapsed, delta_status=status))
-        # 当前缺失的 port 不保留旧基线，避免跨缺口的累计量被当成单个采样间隔。
+        # Discard baselines for currently missing ports; do not turn cross-gap totals into one-interval deltas.
         self.previous = {key: value for key, value in self.previous.items() if key[0] != dpid}
         self.previous.update(current)
         return rows
 
     def finalize(self, now: Optional[float] = None, timestamp: Optional[str] = None) -> dict:
-        """截止时产生 flow/port/interval 行；缺失交换机也有状态行，不写伪造数值。
+        """Finalize flow/port/interval rows at the deadline, retaining explicit missing-switch
+        states.
 
-        返回按 CSV 文件名组织的 rows；无活动周期抛 RuntimeError。格式错误的完整
-        回复标 INVALID 并清掉端口基线；未完整分片永不导出为完整 snapshot。
-        now为可选monotonic秒，timestamp为可选UTC显示时间；截止前抛ValueError。
-        修改周期/端口基线内存，文件输出仍由record_csv负责（T3-08/09）。
+        Return rows keyed by CSV filename. No active interval raises RuntimeError; calling
+        before deadline raises ValueError. Optional now uses monotonic seconds and timestamp
+        is UTC display text. Malformed complete replies become INVALID and clear port
+        baselines; unfinished multipart data never appears complete. Mutate interval/port
+        memory only; record_csv owns file output (T3-08/09).
         """
         if not self.active:
             raise RuntimeError("无活动监控周期")
@@ -316,12 +338,13 @@ class Monitor:
 
 
 def record_csv(directory: Path, snapshots: dict) -> None:
-    """单 writer 安全追加 UTF-8 CSV；先检查所有现有 header/尾换行，错误抛出不静默修复。
+    """Append UTF-8 CSV through one writer after validating every header and complete tail.
 
-    directory 可由测试指定临时目录；生产默认 Codes/results。无跨进程锁，必须保持
-    controller 单 writer；磁盘故障不能保证跨三个文件事务，应停止并报告失败。
-    snapshots为finalize返回的文件名到行列表dict；成功返回None，schema错误抛ValueError，
-    文件错误传播，创建目录并追加实际记录（T3-09）。
+    directory may be temporary in tests; production uses Codes/results. snapshots maps
+    filenames to finalize rows. Create directories and append actual records; return None.
+    Schema errors raise ValueError and I/O errors propagate without silent repair. There is no
+    cross-process lock or three-file transaction: preserve the single controller writer and
+    report disk failures (T3-09).
     """
     directory = Path(directory)
     for name, columns in CSV_SCHEMAS.items():
@@ -350,7 +373,9 @@ def record_csv(directory: Path, snapshots: dict) -> None:
 
 
 def _svg(title: str, unit: str, series: dict, note: str) -> str:
-    """标准库折线图：None 打断路径，保留真实零值，标签转义；输入只能来自 CSV。"""
+    """Draw standard-library SVG lines from CSV-derived data: None breaks paths, real zeros
+    remain and labels are escaped.
+    """
     points = [point for values in series.values() for point in values if point[1] is not None]
     all_times = [point[0] for values in series.values() for point in values]
     xmin, xmax = min(all_times), max(all_times)
@@ -387,12 +412,14 @@ def _svg(title: str, unit: str, series: dict, note: str) -> str:
 
 
 def generate_graphs(directory: Path, run_id: Optional[str] = None) -> tuple:
-    """从实际 monitoring_intervals.csv 生成两个 SVG；多 run 必须显式选择，空数据报错。
+    """Generate two SVGs from actual monitoring_intervals.csv; require a run choice for mixed
+    runs.
 
-    网络 active point 要求完整 s1-s3 三行；volume 按 switch 保留 host-ingress Mbps，
-    缺失/首次/reset 为断点，不补零，不把重复链路观察当成独立网络 payload。
-    directory为CSV目录，run_id可选；返回两个输出Path组成的tuple。
-    输入缺失/I/O错误传播，schema/run/重复/非法数据抛ValueError；只写两张SVG（T3-10..12）。
+    directory holds CSV and optional run_id selects its data. Return a tuple of output Paths.
+    Empty/missing input and I/O errors propagate; schema/run/duplicate/invalid data raises
+    ValueError. Active points require all three switches. Volume retains separate host-ingress
+    Mbps series, leaving missing/first/reset samples as gaps rather than zero or unique
+    end-to-end payload. Write only the two SVGs (T3-10..12).
     """
     directory = Path(directory)
     with (directory / "monitoring_intervals.csv").open(encoding="utf-8", newline="") as stream:
@@ -443,10 +470,11 @@ def generate_graphs(directory: Path, run_id: Optional[str] = None) -> tuple:
 
 
 def main(argv: Optional[list] = None) -> None:
-    """解析可选argv（None读取命令行）并从已有CSV写两张图，返回None。
+    """Parse optional argv and generate two SVGs from existing CSV; return None.
 
-    输出限Codes/results；参数/越界由argparse以SystemExit报告，CSV/I/O错误传播。
-    不启动网络、不生成样例数据，遵守T3-10..12和S-26真实证据边界。
+    None reads the command line. Outputs must stay inside Codes/results; argparse reports
+    invalid/out-of-scope parameters. CSV/I/O errors propagate. Start no network and generate
+    no substitute data (T3-10..12, S-26).
     """
     parser = argparse.ArgumentParser(description="Generate Task 3 SVGs from collected monitoring CSV")
     parser.add_argument("--results", type=Path, default=Path(__file__).resolve().parent/config.MONITORING_SETTINGS.results_directory)

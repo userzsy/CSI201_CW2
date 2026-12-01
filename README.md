@@ -2,14 +2,17 @@
 
 CSI201 Coursework II, AY2026/27 Semester 1. Repository: [userzsy/CSI201_CW2](https://github.com/userzsy/CSI201_CW2).
 
-**CURRENT STATUS: Phase11 final code audit — CODE FREEZE WITH LIMITATIONS.**
+**CURRENT STATUS: Phase12 — APPROVED WITH DOCUMENTED LIMITATIONS.**
 Core Task1-5 native evidence and five-run metrics have been independently audited.
-Production/tests/validated parameters remain unchanged; formal report/video/ZIP remain pending.
+All 23 Python files now use reviewed English explanatory comments/docstrings.
+Per-file semantic AST and runtime strings match Phase11; validated parameters remain unchanged.
+Formal Report, Video, final ZIP and member explanation checks remain pending.
 
 **CURRENT ENVIRONMENTS: Windows Python 3.12.14 and Ubuntu Python 3.8.10.**
 Use the [final operation guide](docs/final-operation-guide.md),
 [eleven-file Codes/SHA256 manifest](docs/final-submission-code-manifest.md) and
-[final coursework code audit](docs/phase11-final-coursework-code-audit.md).
+[current compliance audit](docs/phase12-final-compliance-audit.md)
+and [historical Phase11 audit](docs/phase11-final-coursework-code-audit.md).
 The external [Report materials index](D:/Campus/CSI201_CW2_Report_Materials/Report_Materials_Index.md)
 contains genuine copied evidence, data tables, source locations and remaining-report duties.
 See [Phase9 functional validation](docs/phase9-functional-validation.md) for actual
@@ -41,7 +44,7 @@ Phase11 independently verifies source equivalence, all94 RTM rows, raw manifests
 five-run calculations and20 reproducible SVGs, with limited current-environment startup.
 OVS remains2.13.8; current boot kernel-139 differs from historical-46 and is separately recorded.
 Final report/video/ZIP, AI acknowledgment and member explanation checks remain pending.
-Stop after the Phase11 code freeze and report-materials handoff.
+Stop after Phase12 compliance and reviewed-source handoff.
 
 ## Purpose and authoritative specification
 

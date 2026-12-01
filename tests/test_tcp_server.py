@@ -1,6 +1,6 @@
-"""Task 3 TCP 服务测试：使用内存客户端与假 listener，不打开真实监听端口。
-
-RTM：T3-03/04及T5-01；内存协议/线程与mock进程清理，不证明真实h7可达。
+"""Test the Task 3 TCP service with in-memory clients and a fake listener, without opening ports.
+RTM: T3-03/04 and T5-01; protocol/thread and mocked process cleanup do not prove real h7
+reachability.
 """
 
 import io
@@ -16,36 +16,40 @@ from Codes import tcp_server as server
 
 
 class FakeListener:
-    """用 Event 表示 accept 生命周期，不创建 socket；客户端 handler 单独验证。"""
+    """Represent the accept lifecycle with an Event; test client handlers separately without
+    sockets.
+    """
 
     def __init__(self, address: tuple, handler: type) -> None:
-        """保存绑定参数，创建内存停止事件。"""
+        """Store binding arguments and create an in-memory stop event."""
         self.server_address, self.handler = address, handler
         self.done = threading.Event()
         self.closed = False
 
     def serve_forever(self, poll_interval: float) -> None:
-        """测试线程等待 shutdown，不执行 accept 或网络 I/O。"""
+        """Wait for shutdown in the test thread without accept or network I/O."""
         self.done.wait()
 
     def shutdown(self) -> None:
-        """唤醒本 listener 的测试线程。"""
+        """Wake this listener test thread."""
         self.done.set()
 
     def server_close(self) -> None:
-        """记录资源释放，供生命周期断言。"""
+        """Record resource release for lifecycle assertions."""
         self.closed = True
 
 
 class ServerTests(unittest.TestCase):
-    """用假 socket 检查协议、并发与清理，不能据此宣称 Ubuntu 服务可达。"""
+    """Check protocol, concurrency and cleanup with socket doubles without claiming native
+    service reachability.
+    """
 
     def service(self) -> server.TCPService:
-        """建立可测试生命周期；不调用真实 socketserver 工厂。"""
+        """Create a testable lifecycle without calling the real socketserver factory."""
         return server.TCPService('10.0.3.40',5001,FakeListener)
 
     def handle(self, service: server.TCPService, chunks: list) -> Mock:
-        """直接调用实际 handler，recv 完全由内存夹具驱动。"""
+        """Invoke the real handler directly with fixture-driven recv."""
         client = Mock()
         client.recv.side_effect = chunks
         handler = server._Handler.__new__(server._Handler)
@@ -54,7 +58,9 @@ class ServerTests(unittest.TestCase):
         return client
 
     def test_start_and_idempotent_stop(self) -> None:
-        """start 返回已建立 listener 的对象，stop 结束 accept 并可重复调用。"""
+        """Return an established listener from start and support repeated stop after ending
+        accept.
+        """
         service = self.service()
         self.assertIs(service.start(),service)
         self.assertEqual(service.server.server_address,('10.0.3.40',5001))
@@ -64,7 +70,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(service.server.closed)
 
     def test_invalid_port_and_repeated_start(self) -> None:
-        """非法端口在监听前失败，同一对象不能重复启动或停止后重用。"""
+        """Reject invalid ports, repeated starts and reuse after stop before listening."""
         for port in (0,65536,True):
             with self.assertRaises(ValueError):
                 server.TCPService('10.0.3.40',port,FakeListener)
@@ -78,7 +84,9 @@ class ServerTests(unittest.TestCase):
             service.start()
 
     def test_listener_and_thread_start_failures(self) -> None:
-        """绑定/线程启动失败向调用方报告并关闭拥有资源，不遗留后台线程。"""
+        """Report bind/thread startup failures and close owned resources without leaving
+        background threads.
+        """
         with self.assertRaises(OSError):
             server.TCPService('10.0.3.40',5001,Mock(side_effect=OSError('bind failed'))).start()
         listener = FakeListener(('10.0.3.40',5001),server._Handler)
@@ -89,7 +97,9 @@ class ServerTests(unittest.TestCase):
         service.stop()
 
     def test_payload_framing_and_response(self) -> None:
-        """TCP 的拆包/粘包都按换行分帧，一条消息一条 OK 响应。"""
+        """Frame fragmented or coalesced TCP data by newline and return one OK response per
+        message.
+        """
         service = self.service()
         with self.assertLogs(server.LOGGER,level='INFO') as logs:
             client = self.handle(service,[b'ab',b'c\nx\ny',b'z\n',b''])
@@ -98,7 +108,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(service.clients,set())
 
     def test_accept_thread_error_survives_listener_cleanup_failure(self) -> None:
-        """T3-03：accept线程启动与listener关闭同时失败，保留原始启动异常并记录清理错误。"""
+        """Check T3-03: preserve the accept-thread startup error and record a secondary
+        listener-close failure.
+        """
         listener = FakeListener(('10.0.3.40',5001),server._Handler)
         listener.server_close = Mock(side_effect=OSError('fixture listener cleanup failed'))
         service = server.TCPService('10.0.3.40',5001,Mock(return_value=listener))
@@ -110,12 +122,12 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(service.stopping.is_set())
 
     def test_idle_timeout_preserves_persistent_client(self) -> None:
-        """低速持久连接空闲时继续等待，socket timeout 不破坏下一次消息。"""
+        """Keep a slow persistent client alive across socket timeouts for later messages."""
         client = self.handle(self.service(),[socket.timeout(),b'x\n',b''])
         client.sendall.assert_called_once_with(b'OK\n')
 
     def test_sequential_clients_are_independent(self) -> None:
-        """多个顺序连接均能得到响应，旧客户端状态不会污染新客户端。"""
+        """Keep sequential clients independent of previous connection state."""
         service = self.service()
         for _ in range(4):
             client = self.handle(service,[b'payload\n',b''])
@@ -123,10 +135,12 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(service.clients,set())
 
     def test_concurrent_client_handlers(self) -> None:
-        """并行调用真实 handler 检查锁与客户端清理，不依赖实际网络调度。"""
+        """Call real handlers concurrently to check locking and cleanup without real network
+        scheduling.
+        """
         service, clients, errors = self.service(),[],[]
         def worker() -> None:
-            """运行一项内存客户端，线程异常收集后由主测试断言。"""
+            """Run one in-memory client and collect thread exceptions for the main assertion."""
             try:
                 clients.append(self.handle(service,[b'x\n',b'']))
             except BaseException as error:
@@ -142,7 +156,9 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(all(not t.is_alive() for t in threads))
 
     def test_disconnect_socket_error_and_oversize_logged(self) -> None:
-        """客户端断开/错误/过长帧只结束本客户端，保留可解释连接日志。"""
+        """End only the affected client on disconnect, socket error or oversized frames and
+        retain explanatory logs.
+        """
         for chunks in ([b'partial',b''],[OSError('reset')],[b'x'*65537]):
             service = self.service()
             with self.subTest(chunks=str(chunks)[:30]), self.assertLogs(server.LOGGER,level='INFO') as logs:
@@ -151,7 +167,9 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(service.clients,set())
 
     def test_shutdown_closes_owned_active_clients(self) -> None:
-        """stop 关闭本 listener 已登记的客户端 socket，不执行全局进程/socket 清理。"""
+        """Close only active clients registered to this listener without global socket/process
+        cleanup.
+        """
         service, first, disconnected = self.service().start(),Mock(),Mock()
         disconnected.shutdown.side_effect = OSError('already closed')
         service.clients.update([first,disconnected])
@@ -161,7 +179,9 @@ class ServerTests(unittest.TestCase):
         disconnected.close.assert_called_once()
 
     def test_host_namespace_start_waits_for_ready(self) -> None:
-        """h7.popen 的 READY 来自 worker listen 之后；不是定时 sleep 猜测就绪。"""
+        """Wait for h7 worker READY emitted after listen rather than guessing readiness from
+        sleep.
+        """
         process = Mock(stdout=io.StringIO(json.dumps(dict(status='READY',host='h7',port=5001))+'\n'))
         host = SimpleNamespace(name='h7',popen=Mock(return_value=process))
         self.assertIs(server.start_server(host),process)
@@ -171,7 +191,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(call.args[0][-2:],['--port','5001'])
 
     def test_bad_host_and_readiness_failure_cleanup(self) -> None:
-        """错误 Host 在进程启动前失败，EOF/错误 READY 时清理拥有的子进程。"""
+        """Reject an invalid Host before launch and reap owned children on EOF or invalid READY."""
         host = SimpleNamespace(name='h1',popen=Mock())
         with self.assertRaises(ValueError):
             server.start_server(host)
@@ -186,7 +206,7 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(process.stdout.closed)
 
     def test_process_stop_bounded_and_stdout_closed(self) -> None:
-        """服务 worker 对 terminate 不响应时才 kill；仅针对传入进程句柄。"""
+        """Escalate from terminate to kill only when the supplied service process fails to exit."""
         process = Mock(stdout=io.StringIO())
         process.poll.return_value = None
         process.wait.side_effect = [subprocess.TimeoutExpired('server',3),0]
@@ -196,7 +216,9 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(process.stdout.closed)
 
     def test_ready_thread_start_failure_still_reaps_owned_process(self) -> None:
-        """T3-03/T5-01：READY reader无法启动时，已popen的h7服务仍须终止并关闭stdout。"""
+        """Check T3-03/T5-01: reap the launched h7 service and close stdout when the READY reader
+        cannot start.
+        """
         failure = RuntimeError('fixture reader start failed')
         process = Mock(stdout=io.StringIO())
         process.poll.return_value = None
@@ -208,7 +230,9 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(process.stdout.closed)
 
     def test_readiness_error_survives_secondary_process_cleanup_failure(self) -> None:
-        """T3-03：损坏READY是原始错误，终止失败不得覆盖它，stdout仍须关闭。"""
+        """Check T3-03: preserve invalid READY as the primary error despite termination failure
+        and close stdout.
+        """
         process = Mock(stdout=io.StringIO('not-json'))
         host = SimpleNamespace(name='h7',popen=Mock(return_value=process))
         with patch.object(server,'_stop_process',side_effect=OSError('fixture cleanup failed')), \
@@ -217,7 +241,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(process.stdout.closed)
 
     def test_stop_closes_stdout_when_process_cleanup_raises(self) -> None:
-        """T3-03/T5-01：子进程停止失败仍要关闭拥有的输出句柄，并传播清理错误。"""
+        """Check T3-03/T5-01: close owned output handles and propagate process cleanup errors."""
         process = Mock(stdout=io.StringIO())
         failure = OSError('fixture stop failed')
         with patch.object(server,'_stop_process',side_effect=failure), self.assertRaises(OSError) as caught:

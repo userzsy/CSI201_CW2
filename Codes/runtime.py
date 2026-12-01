@@ -1,7 +1,8 @@
-"""Task 5 标准库跨进程协调：独占 run、原子状态、单写者 JSONL 与安全 CSV 追加。
+"""Coordinate Task 5 processes with isolated runs, atomic state and single-writer journals/CSV.
 
-controller 与 experiment 共享同一 Ubuntu/boot/time namespace 的 monotonic_ns；
-UTC 仅供阅读。模块导入/RuntimeContext 构造不启动进程、不创建文件或网络连接。
+controller and experiment share monotonic_ns in the same Ubuntu boot/time namespace; UTC is
+display-only. Importing or constructing RuntimeContext starts no process, file or network
+connection.
 """
 
 import csv
@@ -23,14 +24,18 @@ else:
 
 
 def utc_now() -> str:
-    """返回 UTC ISO 8601；禁止用此墙钟字符串计算实验耗时。"""
+    """Return UTC ISO 8601 display text; never use this wall-clock string for experiment
+    durations.
+    """
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def write_json(path: Path, value: dict) -> None:
-    """将 value 原子写入已有父目录的 path，返回 None；同目录临时文件+os.replace。
+    """Atomically write value to path using a same-directory temporary file and os.replace;
+    return None.
 
-    序列化/I/O 错误传播并清理自己的临时文件；不承诺跨文件事务或断电持久性。
+    The parent must exist. Serialization/I/O errors propagate and the owned temporary file is
+    cleaned up. Cross-file transactions and power-loss durability are not promised.
     """
     path = Path(path)
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -45,9 +50,10 @@ def write_json(path: Path, value: dict) -> None:
 
 
 def read_json(path: Path) -> Optional[dict]:
-    """从path只读完整原子JSON并返回dict，文件尚未出现返回None，无写入副作用。
+    """Read a complete atomic JSON object from path; return None only if it is not yet present.
 
-    损坏/非对象数据抛ValueError，其他I/O错误传播，不把坏状态当作就绪（T5-01）。
+    Perform no writes. Malformed/non-object data raises ValueError; other I/O errors
+    propagate. Corrupt state must not establish readiness (T5-01).
     """
     try:
         value = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -59,9 +65,10 @@ def read_json(path: Path) -> Optional[dict]:
 
 
 def read_events(path: Path, run_id: str) -> list:
-    """读取 path 内属于 run_id 的完整 JSONL，返回事件列表，文件不存在返回空列表。
+    """Return complete JSONL events belonging to run_id, or an empty list if path is absent.
 
-    正在写入的末尾半行暂不接纳；完整坏行/混 run/错误 writer 抛 ValueError，其他 I/O 传播。
+    Defer an unfinished trailing line while its writer appends. Malformed complete lines,
+    mixed run IDs or wrong producers raise ValueError; other I/O errors propagate.
     """
     try:
         content = Path(path).read_bytes()
@@ -84,10 +91,12 @@ def read_events(path: Path, run_id: str) -> list:
 
 
 def append_csv(path: Path, columns: tuple, rows: list) -> None:
-    """按 columns 将 rows 追加到 path，创建父目录/必要header，返回 None。
+    """Append rows with exact columns to UTF-8 CSV; create parents/header as needed and return
+    None.
 
-    单 writer UTF-8；header/完整尾行/schema 不符抛 ValueError，I/O 错误传播。
-    None 保留空值，不代入零；调用方负责隔离并发写者。
+    Invalid header/schema/incomplete tail raises ValueError; I/O errors propagate. Keep None
+    empty rather than zero. The caller must isolate writers; this function does not provide
+    concurrent cross-process append safety.
     """
     path = Path(path)
     present = path.exists() and path.stat().st_size > 0
@@ -110,9 +119,10 @@ def append_csv(path: Path, columns: tuple, rows: list) -> None:
 
 
 def parse_listener_table(text: str, socket_inodes: Optional[set] = None) -> bool:
-    """纯解析 Linux /proc/net/tcp 的 text，返回配置IPv4端点是否处于 LISTEN。
+    """Parse Linux /proc/net/tcp text for the configured IPv4 LISTEN endpoint without I/O.
 
-    socket_inodes 可限制本进程所有权；不读文件，非法数字格式抛 ValueError。
+    Optional socket_inodes limits ownership to the selected process. Invalid numeric fields
+    raise ValueError.
     """
     address = int.from_bytes(IPv4Address(config.NETWORK_CONFIG.controller.ip).packed, sys.byteorder)
     for line in text.splitlines()[1:]:
@@ -127,9 +137,11 @@ def parse_listener_table(text: str, socket_inodes: Optional[set] = None) -> bool
 
 
 def listener_is_ready(pid: Optional[int] = None) -> bool:
-    """读取 Linux proc 而非发探测包；指定 pid 时确认 listener 是该进程所拥有。
+    """Read Linux proc state without probe packets, optionally requiring listener ownership by
+    pid.
 
-    不可读取/没有 LISTEN 返回 False；不会把进程存在或 Ryu 日志文字当作监听证明。
+    Return False if unreadable or not listening. Process existence or Ryu log messages alone
+    do not establish an actual listener.
     """
     try:
         inodes = None
@@ -149,7 +161,9 @@ def listener_is_ready(pid: Optional[int] = None) -> bool:
 
 @dataclass
 class RuntimeContext:
-    """一个 run 的文件/配置归属；producer 只写自己的 journal，run_id 防跨运行混用。"""
+    """Own one run's files/configuration; each producer writes its own journal and run_id
+    prevents cross-run mixing.
+    """
 
     run_id: str
     directory: Path
@@ -160,10 +174,12 @@ class RuntimeContext:
 
     @classmethod
     def from_environment(cls) -> Optional["RuntimeContext"]:
-        """无参数，从Ryu子进程环境/已有manifest返回本run的RuntimeContext或None。
+        """Return this run's RuntimeContext from the Ryu environment/manifest, or None in manual
+        mode.
 
-        两个环境键均缺失时返回None；run/路径/schema非法抛ValueError，读取错误传播。
-        只读文件，不启动资源或写状态；保留原手动控制器行为（T5-01/09）。
+        Take no arguments. Both keys absent returns None; invalid run/path/schema raises
+        ValueError and read errors propagate. Read only: do not start resources or publish
+        state, preserving manual controller behavior (T5-01/09).
         """
         run_id, directory = os.environ.get("NETGUARDIAN_RUN_ID"), os.environ.get("NETGUARDIAN_RUN_DIR")
         if run_id is None and directory is None:
@@ -183,9 +199,11 @@ class RuntimeContext:
 
     def emit(self, kind: str, data: dict, event_id: Optional[str] = None,
              monotonic_ns: Optional[int] = None) -> dict:
-        """将 kind/data/event_id 追加到本 producer journal，返回实际事件 dict。
+        """Append kind/data/event_id to this producer's journal and return the recorded event
+        dict.
 
-        未给 monotonic_ns 时捕获整数时钟；写UTF-8完整行，序列化/I/O 错误传播。
+        Capture integer monotonic time if monotonic_ns is omitted. Write one complete UTF-8
+        line; serialization/I/O errors propagate.
         """
         self._sequence += 1
         event = dict(schema_version=1, run_id=self.run_id, producer=self.producer,
@@ -196,25 +214,30 @@ class RuntimeContext:
         return event
 
     def status(self, data: dict) -> None:
-        """将 data 加上 PID/run/UTC/ns 原子发布，返回 None；序列化/I/O 错误传播。
+        """Atomically publish data with PID/run/UTC/ns; return None and propagate
+        serialization/I/O errors.
 
-        仅 controller 调用；experiment 不代写 controller ready。
+        Only the controller calls this method; experiment must not publish controller
+        readiness.
         """
         write_json(self.directory / "controller_status.json", dict(data, schema_version=1,
                    run_id=self.run_id, pid=os.getpid(), timestamp=utc_now(), monotonic_ns=time.monotonic_ns()))
 
     def manifest(self) -> None:
-        """runner 在 fresh run 目录写本实例实际配置，返回 None，I/O 错误传播。
+        """Write actual settings to an already-created fresh run directory; return None or
+        propagate I/O errors.
 
-        不复制整个环境或任何凭据；目录必须已由拥有者创建。
+        The runner writes this manifest, not a complete environment or any credentials.
         """
         write_json(self.directory / "run_manifest.json", dict(schema_version=1, run_id=self.run_id,
                    evaluation_id=self.evaluation_id, settings=asdict(self.settings), timestamp=utc_now()))
 
     def request_stop_monitoring(self) -> str:
-        """runner 原子写本 run STOP_MONITORING，返回命令 ID 供等待 ACK。
+        """Atomically request this run's STOP_MONITORING and return its command ID for ACK
+        correlation.
 
-        不直接杀控制器；创建控制文件的 I/O 错误传播，由外层继续其余清理。
+        Do not kill the controller here. Control-file I/O errors propagate while the outer
+        owner continues remaining cleanup steps.
         """
         command_id = str(uuid.uuid4())
         write_json(self.directory / "control.json", dict(schema_version=1, run_id=self.run_id,

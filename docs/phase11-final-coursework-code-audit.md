@@ -1,5 +1,10 @@
 # Phase11 — Final Coursework Code Audit and Production Code Freeze
 
+Historical Phase11 freeze record. Phase12 supersedes current source SHA/line references
+through English comment/docstring changes only; the Phase11 byte-equivalence claims
+below describe that historical baseline. See [Phase12 audit](phase12-final-compliance-audit.md)
+and its external semantic/source manifests for the reviewed version.
+
 ## 1. Executive summary
 
 **CODE FREEZE WITH LIMITATIONS.** 全部核心代码功能有真实原生证据；Phase11独立核对原PDF11页、当前11生产模块/12测试模块、94条RTM、历史原始文件、五轮原始指标和图表。

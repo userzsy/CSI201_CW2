@@ -1,5 +1,11 @@
 # Interfaces and data contracts
 
+Phase12 updates explanatory comments/docstrings to English only. Per-file AST,
+nonstring code tokens and runtime strings match the Phase11 baseline. Architecture,
+interfaces, schemas, executable parameters and genuine Phase9/10 data remain valid.
+See [Phase12 compliance audit](phase12-final-compliance-audit.md) for the current
+review; earlier phase statements below retain their historical scope.
+
 **Phase 1-4 contracts:** network/topology, policy/controller, traffic/server/monitoring
 and Task 4 tracker/IDS/mitigation below are implemented under phase-specific approvals.
 Phase 5 integration/performance interfaces are implemented and locally tested.

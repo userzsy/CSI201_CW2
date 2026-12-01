@@ -1,10 +1,12 @@
-"""Task 3 的 ICMP、持久 TCP 与不同五元组 TCP（PDF pp.3-4，T3-02..05）。
+"""Generate Task 3 ICMP, persistent TCP and distinct-five-tuple TCP traffic (PDF pp.3-4,
+T3-02..05).
 
-父进程仅用 Mininet Host.popen(argv, shell=False) 在源主机 namespace 启动本文件。
-子进程使用 ping/标准库 socket；导入不启动网络。普通 TCP 以MSS内单帧控制目标
-数据段节奏，以Linux TCP_INFO独立记录实际段率；消息/控制段/连接率分别记录。
-TCP_NODELAY不等于包数保证，内核段数也不等于NIC线上抓包；原生验证仍待Ubuntu。
-高速模式的 rate 单位明确为 connections/s，不以持久连接重复写入冒充新五元组。
+The parent uses Mininet Host.popen(argv, shell=False) in the source namespace. Workers use
+ping/standard-library sockets; imports start no network. Normal TCP paces MSS-bounded frames
+and independently measures Linux TCP_INFO segment rates. Messages, control/total segments and
+connections are distinct. TCP_NODELAY is not a packet-count guarantee, nor are kernel segments
+physical NIC captures. Native validation is recorded separately. High-rate rate units are
+connection attempts/s; repeated writes on one connection do not create new five-tuples.
 """
 
 import argparse
@@ -33,8 +35,8 @@ else:
 
 LOGGER = logging.getLogger(__name__)
 
-# Linux UAPI tcp_info v4.6+稳定前缀：8字节头、24*u32、4*u64、6*u32，共160字节。
-# 仅Linux native endian读取固定u32；短旧内核结构拒绝，不猜测data计数或退回消息计数。
+# Linux tcp_info v4.6+ prefix: 8 header bytes, 24*u32, 4*u64 and 6*u32 = 160 bytes.
+# Read fixed u32 fields in Linux native endian; reject short layouts without guessing data or substituting messages.
 TCP_INFO_SIZE = 160
 TCP_INFO_MSS_OFFSET = 16
 TCP_INFO_TOTAL_OFFSET = 136
@@ -42,10 +44,11 @@ TCP_INFO_DATA_OFFSET = 156
 
 
 def _parse_tcp_info(raw: bytes) -> dict:
-    """纯解析Linux tcp_info前160字节，返回snd_mss/data_segs_out/segs_out整数dict。
+    """Parse the first 160 Linux tcp_info bytes into snd_mss/data_segs_out/segs_out integers.
 
-    T3-04：布局依据Linux v4.6 UAPI，后续字段忽略；短结构或异常字段抛ValueError。
-    计数是每socket内核发送段数（含数据重传），不是应用消息或物理NIC抓包，无I/O。
+    Use the Linux v4.6 UAPI prefix and ignore later fields (T3-04). Short/invalid layouts
+    raise ValueError without I/O. Counters describe per-socket kernel segments, including
+    possible data retransmissions, not application messages or physical NIC packets.
     """
     if not isinstance(raw, bytes) or len(raw) < TCP_INFO_SIZE:
         raise ValueError("TCP_INFO缺少v4.6+ data_segs_out前缀（至少160字节）")
@@ -57,10 +60,11 @@ def _parse_tcp_info(raw: bytes) -> dict:
 
 
 def _read_tcp_info(client: Any) -> dict:
-    """只读已有Linux TCP socket的TCP_INFO，返回归一化快照；不打开额外socket/线程。
+    """Read TCP_INFO on an existing Linux TCP socket and return a normalized snapshot.
 
-    非Linux/无常量抛OSError；getsockopt错误或布局ValueError由worker记录为不可用。
-    不修改网络设置，且不会把全连接总段数当作data-only包数（T3-04）。
+    Open no extra socket/thread and change no network setting. Non-Linux/missing constants
+    raise OSError; getsockopt errors or layout ValueError become worker unavailability. Do not
+    treat total connection segments as data-only packets (T3-04).
     """
     if sys.platform != "linux" or not hasattr(socket,"TCP_INFO"):
         raise OSError("Linux TCP_INFO不可用；实际段率未验证")
@@ -69,13 +73,17 @@ def _read_tcp_info(client: Any) -> dict:
 
 def _tcp_rate_summary(target: float, messages: int, elapsed: float,
                       first: Optional[dict], last: Optional[dict], error: str = "") -> dict:
-    """用同socket首末内核计数和monotonic窗口计算段率/偏差，返回结果字段dict，无I/O。
+    """Return segment rates/deviation from same-socket snapshots and a monotonic window, without
+    I/O.
 
-    T3-04：data_delta/elapsed与messages/elapsed独立；纯ACK等只进入total_delta。
-    不猜测u32回绕；无测量/计数回退/非法时长均保留空实测值及明确状态，不以目标补零。
-    偏差=(observed-target)/target*100，正负状态不使用未经课程规定的误差容限。
-    target为目标段/s，messages为已确认消息数，elapsed为秒；first/last为同socket快照，
-    error保留能力失败原因。非法target/messages抛ValueError，其余缺值通过状态返回。
+    T3-04 keeps data_delta/elapsed independent of messages/elapsed; pure ACKs contribute only
+    to total_delta. Do not guess u32 wraparound. Missing measurement, regressing counters or
+    invalid duration keep empty observations and explicit status, not target or zero
+    substitutes. Deviation is (observed-target)/target*100 without an invented course
+    tolerance. target is segments/s, messages counts acknowledged messages, elapsed is
+    seconds, first/last are same-socket snapshots, and error retains capability failure
+    details. Invalid target/messages raises ValueError; other invalid/missing measurements are
+    represented by returned status fields.
     """
     if (isinstance(target,bool) or not isinstance(target,(int,float)) or not math.isfinite(target) or target <= 0
             or type(messages) is not int or messages < 0):
@@ -107,16 +115,17 @@ def _tcp_rate_summary(target: float, messages: int, elapsed: float,
 
 
 def utc_now() -> str:
-    """返回带 UTC 时区的 ISO 8601 时间；仅用于审计，节奏使用 monotonic。"""
+    """Return UTC ISO 8601 audit time; pacing uses monotonic time instead."""
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def ensure_namespace(source: str) -> None:
-    """CLI 必须在 Linux 非根网络 namespace；失败抛 RuntimeError，无网络副作用。
+    """Require a Linux non-root network namespace for CLI traffic; return None on success.
 
-    此守卫防止从 Windows/宿主根 namespace 误发流量；TCP 还绑定配置源 IP。
-    namespace 与实际 IP/路由是否就绪最终由课程 VM 验证。
-    source为配置主机名，成功返回None；未知名称抛ValueError，读取namespace的OS错误传播。
+    source is a configured host name. Unknown names raise ValueError, namespace OS errors
+    propagate and an invalid execution namespace raises RuntimeError. No network side effects
+    occur. This prevents Windows/root-namespace traffic; TCP additionally binds the configured
+    source IP. Actual address/route readiness requires native tests.
     """
     config.host_ip(source)
     if sys.platform != "linux" or os.stat("/proc/self/ns/net").st_ino == os.stat("/proc/1/ns/net").st_ino:
@@ -125,15 +134,17 @@ def ensure_namespace(source: str) -> None:
 
 @dataclass
 class TrafficResult:
-    """一次有界任务的实际结果；ICMP 的连接计数为 0，逐连接错误保留在 records。
+    """Retain actual results of a bounded job, including per-connection errors in records.
 
-    attempts: ICMP 实际发送数、普通 TCP 连接尝试数或高速 TCP 连接尝试数。
-    messages_sent 是收到完整成功响应的 TCP 应用消息数（ICMP 为实际发送数），
-    不声称等于线上 TCP 包数；连接成功但响应失败仍记录为已连接加消息错误。
-    records中的connect_attempted区分本地socket/bind错误与真正进入connect的失败探测。
-    普通TCP另记目标data段/s、同socket TCP_INFO增量/实际monotonic窗口/偏差与消息率；
-    握手前与close后的控制段不在窗口内。缺能力/坏counter/零时长不伪造PPS，其他模式
-    rate_measurement_status=NOT_APPLICABLE。请求payload与MSS内实际payload分别保留。
+    ICMP connection counts are zero. attempts means actual ICMP sends, normal TCP connection
+    attempts, or high-rate connection attempts. messages_sent counts TCP messages with
+    complete valid responses (actual sends for ICMP), not wire packets. A connection with a
+    failed response remains connected with a message error. connect_attempted separates local
+    socket/bind failures from actual remote probes. Normal TCP retains target data rate,
+    same-socket TCP_INFO deltas, actual monotonic window, measured rate/deviation and message
+    rate. The window excludes pre-handshake and post-close control segments. Missing
+    capability/bad counters/zero duration never fabricate PPS; other modes use NOT_APPLICABLE.
+    Requested and MSS-bounded effective payload sizes are retained separately.
     """
 
     mode: str
@@ -168,11 +179,13 @@ class TrafficResult:
 def validate_parameters(mode: str, source: str, destination: str, rate: float,
                         duration: float, port: int, payload_size: int,
                         count: Optional[int] = None, source_port_start: Optional[int] = None) -> None:
-    """校验 mode/主机名/rate/duration/port/payload/count/source_port_start，返回None。
+    """Validate mode/hosts/rate/duration/port/payload/count/source_port_start; return None.
 
-    T3-04/05：rate为ICMP包/s、普通TCP目标数据段/s或高速连接尝试/s；duration为秒。
-    payload为请求字节数；普通TCP获取MSS后记录并限制到MSS-1（留出换行），而非猜测包数。
-    count只限ICMP；可选source_port_start只限逐连接模式。非法值抛ValueError，无I/O。
+    Rate units are ICMP packets/s, normal TCP target data segments/s or high-rate connection
+    attempts/s; duration is seconds (T3-04/05). Payload is requested bytes; normal TCP
+    records/caps it at observed MSS-1 for the newline instead of guessing packet counts. count
+    applies only to ICMP; source_port_start only to connection mode. Invalid values raise
+    ValueError without I/O.
     """
     if mode not in ("icmp", "tcp", "high-rate-tcp"):
         raise ValueError("mode 必须为 icmp/tcp/high-rate-tcp")
@@ -203,7 +216,9 @@ def validate_parameters(mode: str, source: str, destination: str, rate: float,
 
 
 def _stop_process(process: Any) -> None:
-    """只结束本函数持有的子进程，先 terminate，再有界等待/kill；不按名称杀进程。"""
+    """Terminate only the owned subprocess, then wait/kill with deadlines; never kill by a global
+    process name.
+    """
     if process.poll() is None:
         process.terminate()
         try:
@@ -214,14 +229,18 @@ def _stop_process(process: Any) -> None:
 
 
 class TrafficJob:
-    """Task 5 拥有的 namespace 子进程句柄；wait/stop 共用实际 JSON 解码和幂等清理。
+    """Own a Task 5 namespace subprocess with shared JSON decoding and idempotent wait/stop
+    cleanup.
 
-    reserved_until 是预留端口范围的末端（不包含），使同 run 后续低/高/探测任务不重用。
+    reserved_until is the exclusive reserved-port endpoint, preventing reuse across subsequent
+    low/high/probe jobs within the run.
     """
 
     def __init__(self, process: Any, duration: float, launched_monotonic_ns: int,
                  reserved_until: Optional[int] = None) -> None:
-        """保存已启动进程/时长/派发时刻，无额外启动；异常仍由拥有者清理。"""
+        """Store the started process, duration and dispatch timestamp without launching more
+        work; its owner handles failures.
+        """
         self.process, self.duration = process, duration
         self.launched_monotonic_ns, self.reserved_until = launched_monotonic_ns, reserved_until
         self.finished = False
@@ -229,10 +248,12 @@ class TrafficJob:
         self.error = None
 
     def wait(self, timeout: Optional[float] = None) -> TrafficResult:
-        """有界communicate解析真实worker JSON，返回TrafficResult，重复调用复用结果/错误。
+        """Bound communicate, decode real worker JSON and return TrafficResult; reuse cached
+        result/error on repeated waits.
 
-        timeout为可选等待秒数；超时/非零退出/解码或清理错误传播并缓存，finally关闭句柄。
-        无替代结果（T3-02..05/T5-01），进程只在start_traffic启动一次。
+        timeout optionally overrides the wait in seconds. Timeout/nonzero exit/decoding/
+        cleanup errors propagate and are cached; finally closes owned streams. There is no
+        substitute result and start_traffic launches only once (T3-02..05/T5-01).
         """
         if self.finished:
             if self.error is not None:
@@ -252,7 +273,7 @@ class TrafficJob:
                 _stop_process(self.process)
             except BaseException as error:
                 if self.error is None:
-                    self.error = error  # 清理失败同样缓存，后续wait不得从失败变成成功。
+                    self.error = error  # Cache cleanup errors too; a later wait must not turn failure into success.
                     raise
                 LOGGER.exception("流量清理失败，保留原始异常")
             finally:
@@ -262,9 +283,11 @@ class TrafficJob:
                         stream.close()
 
     def stop(self) -> Optional[TrafficResult]:
-        """请求已有 worker 优雅停止，返回实际结果或已结束失败任务的 None。
+        """Request graceful worker stop and return actual results, or None for an already failed
+        completed job.
 
-        communicate 排空 JSON 管道；必要时 wait 强制清理，进程/解码/清理异常传播。
+        Drain JSON pipes with communicate; wait may force bounded cleanup. Process, decoding
+        and cleanup errors propagate.
         """
         if self.finished:
             return self.result
@@ -277,11 +300,12 @@ def start_traffic(source_host: Any, mode: str, destination: str, rate: float,
                   duration: float, port: int = config.SERVER_SETTINGS.port,
                   payload_size: int = config.TRAFFIC_SETTINGS.payload_size, count: Optional[int] = None,
                   source_port_start: Optional[int] = None) -> TrafficJob:
-    """只在源 Host.popen 启动异步任务，返回归调用方拥有的句柄；先验证所有参数。
+    """Validate parameters, start one source Host.popen worker and return its owned TrafficJob.
 
-    launched_monotonic_ns 紧邻 popen 派发；它不是子进程首次 SYN 的精确时间。
-    参数单位同validate_parameters；source_host为Mininet Host，返回TrafficJob。
-    ValueError先于启动，popen/API错误传播；调用方负责wait/stop回收本任务（T5-01）。
+    source_host is a Mininet Host; parameter units follow validate_parameters.
+    launched_monotonic_ns is captured beside dispatch, not at the worker's first SYN.
+    ValueError occurs before launch; popen/API errors propagate. The caller owns wait/stop
+    cleanup (T5-01).
     """
     source = source_host.name
     validate_parameters(mode, source, destination, rate, duration, port, payload_size, count, source_port_start)
@@ -306,7 +330,9 @@ def start_traffic(source_host: Any, mode: str, destination: str, rate: float,
 def _run_host(source_host: Any, mode: str, destination: str, rate: float,
               duration: float, port: int, payload_size: int, count: Optional[int] = None,
               source_port_start: Optional[int] = None) -> TrafficResult:
-    """原同步 API 仍等待同一个异步适配器；不复制 worker/生成/清理业务逻辑。"""
+    """Keep synchronous APIs on the same asynchronous adapter rather than duplicating
+    worker/generation/cleanup logic.
+    """
     job = start_traffic(source_host, mode, destination, rate, duration, port, payload_size, count, source_port_start)
     try:
         return job.wait()
@@ -316,10 +342,12 @@ def _run_host(source_host: Any, mode: str, destination: str, rate: float,
 
 def run_icmp(source_host: Any, destination: str, packet_rate_pps: float = config.TRAFFIC_SETTINGS.packet_rate_pps,
              duration_s: float = config.TRAFFIC_SETTINGS.duration_s, count: Optional[int] = None) -> TrafficResult:
-    """在source_host向destination发ICMP，返回实际ping计数/原始输出TrafficResult。
+    """Send ICMP from source_host to destination and return actual ping counts/stdout in
+    TrafficResult.
 
-    packet_rate_pps为包/s，duration_s为秒，count可限制发送数；无成功回复也保留实际丢包。
-    参数ValueError、进程/输出/超时错误传播；拥有的worker经finally清理（T3-02/04）。
+    packet_rate_pps is packets/s, duration_s is seconds and optional count caps sends. Retain
+    actual loss even without replies. Parameter ValueError and process/output/ timeout errors
+    propagate; finally reclaims the owned worker (T3-02/04).
     """
     return _run_host(source_host, "icmp", destination, packet_rate_pps, duration_s,
                      config.SERVER_SETTINGS.port, config.TRAFFIC_SETTINGS.payload_size, count)
@@ -328,11 +356,14 @@ def run_icmp(source_host: Any, destination: str, packet_rate_pps: float = config
 def run_tcp(source_host: Any, destination: str = "h7", packet_rate_pps: float = config.TRAFFIC_SETTINGS.packet_rate_pps,
             duration_s: float = config.TRAFFIC_SETTINGS.duration_s, port: int = config.SERVER_SETTINGS.port,
             payload_size: int = config.TRAFFIC_SETTINGS.payload_size) -> TrafficResult:
-    """在source_host向destination/port用一个持久TCP发送消息，返回TrafficResult。
+    """Send messages on one persistent source_host TCP connection to destination/port; return
+    TrafficResult.
 
-    packet_rate_pps为目标TCP数据段/s，duration_s为秒，payload_size为请求字节数。
-    MSS可用时将实际payload限制在MSS-1并记录；TCP_INFO独立计段/总段率，不用消息数替代。
-    参数/worker/超时错误传播，连接失败计入结果且不重连；拥有资源有序清理（T3-03/04）。
+    packet_rate_pps targets logical TCP data segments/s, duration_s is seconds and
+    payload_size is requested bytes. Record/cap payload at MSS-1 when available and measure
+    data/total segment rates with TCP_INFO independently of messages. Parameter, worker and
+    timeout errors propagate; connection failure is recorded without reconnecting. Owned
+    resources are cleaned up (T3-03/04).
     """
     return _run_host(source_host, "tcp", destination, packet_rate_pps, duration_s, port, payload_size)
 
@@ -343,18 +374,22 @@ def run_high_rate_tcp(source_host: Any, destination: str = "h7",
                       port: int = config.SERVER_SETTINGS.port,
                       payload_size: int = config.TRAFFIC_SETTINGS.payload_size,
                       source_port_start: Optional[int] = None) -> TrafficResult:
-    """从source_host(h8)到destination(h7)/port逐连接发送，返回实际TrafficResult。
+    """Send distinct connection attempts from source_host(h8) to destination(h7)/port; return
+    actual TrafficResult.
 
-    connection_rate_per_s为尝试/s，duration_s为秒，payload_size为字节，source_port_start
-    可预留同run的不重用端口区间；失败照常记录。非法参数/worker/超时错误传播并清理。
-    不产生IDS/缓解逻辑（T3-05/T4-03），每次connect前设置connect_attempted。
+    connection_rate_per_s is attempts/s, duration_s is seconds and payload_size is bytes.
+    source_port_start may reserve nonoverlapping ranges within a run. Retain failures; invalid
+    parameters/worker/timeout errors propagate with cleanup. This generator implements no
+    IDS/mitigation and marks connect_attempted before connect (T3-05/T4-03).
     """
     return _run_host(source_host, "high-rate-tcp", destination, connection_rate_per_s,
                      duration_s, port, payload_size, source_port_start=source_port_start)
 
 
 def _exchange(client: Any, payload: bytes) -> None:
-    """发送一条换行分帧消息并精确读取响应；EOF/错误响应抛 OSError。"""
+    """Send one newline-framed message and read the exact response; EOF or invalid responses
+    raise OSError.
+    """
     client.sendall(payload + b"\n")
     response = b""
     while len(response) < len(config.SERVER_SETTINGS.response):
@@ -369,12 +404,15 @@ def _exchange(client: Any, payload: bytes) -> None:
 def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socket.socket,
                 clock: Any = time.monotonic, sleep: Any = time.sleep,
                 info_reader: Any = _read_tcp_info) -> TrafficResult:
-    """socket 边界可注入；顺序尝试限速、不追赶突发，失败消耗源端口且绝不复用。
+    """Pace sequential attempts without catch-up bursts; failed attempts consume ports without
+    reuse.
 
-    连接/响应超时可降低实际速率，记录实际尝试，不声称达到请求速率。普通 TCP
-    只建一次连接，高速 TCP 每次建/关连接；所有路径 finally close。
-    普通TCP在连接后/关闭前各读一次同socket TCP_INFO，不增加捕获资源。MSS内单帧+
-    send起点间隔控制目标段率，读失败只标UNAVAILABLE，不影响正常服务/IDS高低速语义。
+    Socket boundaries are injectable. Connection/response delays may lower achieved rate;
+    report actual attempts rather than guaranteeing targets. Normal TCP opens one connection;
+    high-rate mode opens/closes each attempt. All paths close sockets in finally. Normal TCP
+    reads existing-socket TCP_INFO after connect and before close, adding no capture
+    resources. MSS-bounded frames/send-start spacing target segment rate. Read failures become
+    UNAVAILABLE without changing normal service or low/high connection-mode semantics.
     """
     result = TrafficResult(options.mode, utc_now())
     start = clock()
@@ -393,9 +431,9 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
     try:
         while not stop.is_set() and clock() < deadline:
             if options.mode == "high-rate-tcp" and result.attempts >= math.ceil(options.rate * options.duration):
-                break  # 浮点时间边界也不能多消耗一个源端口，超过预先校验的预算。
+                break  # Floating-point boundaries must not consume a source port beyond the validated budget.
             while not stop.is_set() and clock() < min(due, deadline):
-                # 真实时钟会在条件与参数计算之间前进；跨过due时等待量钳到0而不是崩溃。
+                # The clock advances between checks; clamp crossed-deadline sleep to zero instead of raising.
                 sleep(max(0.0, min(0.1, due - clock(), deadline - clock())))
             if stop.is_set() or clock() >= deadline:
                 break
@@ -412,7 +450,7 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
                     client.settimeout(min(config.SERVER_SETTINGS.socket_timeout_s, max(0.001, deadline - clock())))
                     client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     client.bind((config.host_ip(options.source), source_port))
-                    # bind/建socket失败不能当作远端DROP；只有进入connect才是实际连接探测。
+                    # Socket/bind failure does not prove remote DROP; only entering connect is a real probe.
                     record["connect_attempted"] = True
                     client.connect((config.host_ip(options.destination), options.port))
                     record["source_port"] = client.getsockname()[1]
@@ -455,8 +493,8 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
                         client.close()
                         client = None
                         result.records[-1]["ended_at"] = utc_now()
-            # 起始时间至少相隔 1/rate；连接耗时过长后不积累补发债务。
-            # normal用实际send起点重新排下一个槽；调度延迟或慢响应不积累“补发债务”。
+            # Space attempt starts by at least 1/rate without accumulating catch-up debt after slow connections.
+            # Normal TCP schedules from the actual send start; scheduling/response delays do not create catch-up bursts.
             due = max((send_started if options.mode == "tcp" else due) + 1.0 / options.rate, clock())
     finally:
         if client is not None:
@@ -475,7 +513,7 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
                                                        rate_first,last,rate_error).items():
                         setattr(result,name,value)
             finally:
-                client.close()  # TCP_INFO只读已有句柄；测量错误也走同一socket关闭路径。
+                client.close()  # TCP_INFO reads the existing handle; measurement failure still reaches the same socket-close path.
                 result.records[-1]["ended_at"] = utc_now()
         if options.mode == "tcp":
             result.application_message_count = result.messages_sent
@@ -487,11 +525,13 @@ def _tcp_worker(options: Any, stop: threading.Event, socket_factory: Any = socke
 
 
 def _icmp_worker(options: Any) -> TrafficResult:
-    """在已经验证的 namespace 内运行 Linux ping；只从真实汇总解析发送/接收数。"""
+    """Run Linux ping in the validated namespace and parse sends/replies only from its actual
+    summary.
+    """
     result = TrafficResult("icmp", utc_now())
     count = min(options.count, math.ceil(options.rate * options.duration)) if options.count else math.ceil(options.rate * options.duration)
-    # P9-01/T3-02：课程VM的ping同时使用-c/-w时按回复数等待，丢包会超发。
-    # 仅-c限制ECHO_REQUEST数量；已有communicate(timeout=duration)负责实际时长上限。
+    # P9-01/T3-02: course ping's combined -c/-w waits for replies and can oversend under loss.
+    # Use -c alone to cap ECHO_REQUEST sends; communicate(timeout=duration) bounds elapsed time.
     argv = ["ping", "-n", "-I", config.host_ip(options.source), "-i", str(1.0 / options.rate),
             "-c", str(count), config.host_ip(options.destination)]
     process = subprocess.Popen(argv, shell=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -500,7 +540,7 @@ def _icmp_worker(options: Any) -> TrafficResult:
         try:
             output, error = process.communicate(timeout=options.duration)
         except subprocess.TimeoutExpired:
-            process.send_signal(signal.SIGINT)  # ping 的 SIGINT 会打印已实际完成的统计。
+            process.send_signal(signal.SIGINT)  # SIGINT makes ping print its actual completed statistics.
             output, error = process.communicate(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
         match = re.search(r"(\d+) packets transmitted, (\d+) (?:packets )?received", output)
         if match is None:
@@ -519,7 +559,7 @@ def _icmp_worker(options: Any) -> TrafficResult:
                 raise
             LOGGER.exception("ping清理失败，保留原始读取/解析异常")
         finally:
-            # 即使停止失败也关闭拥有的双管道；无原始异常时清理错误仍须向上报告。
+            # Close both owned pipes even if stopping fails; propagate cleanup errors only when no primary error exists.
             for stream in (process.stdout, process.stderr):
                 if stream is not None:
                     stream.close()
@@ -528,9 +568,10 @@ def _icmp_worker(options: Any) -> TrafficResult:
 
 
 def main(argv: Optional[list] = None) -> None:
-    """CLI 校验参数及 namespace 后执行 worker，stdout 输出单个 UTF-8 JSON。
+    """Validate CLI parameters/namespace, execute a worker and print one UTF-8 JSON result.
 
-    argv 为可选参数列表；错误由 argparse/异常给出非零退出；Ctrl+C 清理资源。
+    Optional argv defaults to the command line. argparse/errors give nonzero exits; Ctrl+C
+    still cleans owned resources.
     """
     parser = argparse.ArgumentParser(description="Task 3 namespace traffic; ICMP packets/s / TCP target data segments/s / high-rate connections/s")
     parser.add_argument("--mode", choices=("icmp", "tcp", "high-rate-tcp"), required=True)
@@ -556,12 +597,14 @@ def main(argv: Optional[list] = None) -> None:
     stop = threading.Event()
     if options.mode == "icmp":
         def interrupt_icmp(*_: Any) -> None:
-            """SIGTERM 也进入 ping 的 finally 清理，避免父 worker 退出后遗留 ping。"""
+            """Route SIGTERM through ping's finally cleanup so terminating the parent worker does
+            not leave ping behind.
+            """
             raise KeyboardInterrupt
         signal.signal(signal.SIGTERM, interrupt_icmp)
         result = _icmp_worker(options)
     else:
-        # 信号仅设置停止标志，socket timeout 给出有界退出，不在 handler 中做网络 I/O。
+        # Signal handlers only set the stop flag; socket timeouts bound exit without handler-side network I/O.
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         signal.signal(signal.SIGINT, lambda *_: stop.set())
         result = _tcp_worker(options, stop)

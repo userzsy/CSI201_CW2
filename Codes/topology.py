@@ -1,8 +1,8 @@
-"""Task 1 的 Mininet 构建与生命周期适配层，不实现任何控制器转发行为。
+"""Adapt Task 1 Mininet construction and lifecycle without implementing forwarding.
 
-读取 config.py 的唯一配置，使用 Dependency Injection（依赖注入）支持 Windows
-单元测试；真实 Mininet 和 CLI 仅在运行入口需要时延迟导入。experiment.py
-依次调用 build_network/start_network/stop_network，独立管理 Ryu 进程和连通性验证。
+Use config.py as the configuration source and dependency injection for Windows unit tests.
+Real Mininet and CLI imports are deferred until needed. experiment.py calls build/start/stop
+in order and separately owns Ryu and connectivity checks.
 """
 
 from dataclasses import dataclass
@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional
 if __package__:
     from .config import NETWORK_CONFIG, NetworkConfig, validate_network_config
 else:
-    # 支持课程 Codes 目录中的直接脚本运行，不改动 sys.path 或系统 Python 设置。
+    # Support direct scripts in Codes without changing sys.path or system Python settings.
     from config import NETWORK_CONFIG, NetworkConfig, validate_network_config
 
 
@@ -22,10 +22,11 @@ LOGGER = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class TopologyDependencies:
-    """Mininet API 依赖集合，可替换为只记录调用的测试对象。
+    """Group Mininet dependencies, allowing recording test doubles at the API boundary.
 
-    mininet_factory 创建网络；其余三个属性分别是 RemoteController、OVSSwitch、
-    Host 类。Any 只用于外部 API 边界，避免类型注解触发 Mininet 导入。
+    mininet_factory creates the network; the other fields hold RemoteController, OVSSwitch and
+    Host classes. Any is confined to external API boundaries so type annotations do not import
+    Mininet.
     """
 
     mininet_factory: Callable[..., Any]
@@ -35,7 +36,9 @@ class TopologyDependencies:
 
 
 def _load_dependencies() -> TopologyDependencies:
-    """仅真实构建时导入依赖；缺失时报告课程 Ubuntu 环境要求并保留异常链。"""
+    """Load real dependencies only for construction; preserve the import cause when Ubuntu
+    dependencies are unavailable.
+    """
     try:
         from mininet.net import Mininet
         from mininet.node import Host, OVSSwitch, RemoteController
@@ -47,13 +50,15 @@ def _load_dependencies() -> TopologyDependencies:
 
 
 def _cleanup_after_failure(net: Any) -> None:
-    """异常路径只清理一次；次要清理错误写入日志，不能覆盖正在传播的原始异常。"""
+    """Attempt failure cleanup once and log secondary errors without replacing the primary
+    exception.
+    """
     if getattr(net, "_netguardian_stop_attempted", False):
         return
     try:
         stop_network(net)
     except BaseException:
-        # 包括清理期间的中断；外层 bare raise 仍应保留原始构建/启动/CLI 异常。
+        # Include interruptions during cleanup; bare raise must preserve the original build/start/CLI failure.
         LOGGER.exception("网络失败后的清理也失败；保留原始异常")
 
 
@@ -61,14 +66,15 @@ def build_network(
     config: NetworkConfig = NETWORK_CONFIG,
     dependencies: Optional[TopologyDependencies] = None,
 ) -> Any:
-    """按配置创建并 build 网络，不调用 start，也不探测连通性。
+    """Create and build a configured network without starting it or probing connectivity.
 
-    参数: config 为 Task 1 配置；dependencies 为可注入 API 集合，None 时延迟导入。
-    返回: 已构建但未启动的原生 Mininet 对象，由调用方负责 stop_network。
-    异常: ValueError 表示配置无效；RuntimeError 表示依赖缺失；API 原始异常原样传播。
-    副作用: 真实依赖下会创建网络资源；部分构建失败时尽力清理并记录次要错误。
+    config supplies Task 1 settings; dependencies may inject an API bundle, otherwise real
+    dependencies load lazily. Return a built, unstarted Mininet object owned by the caller,
+    who must stop it. Invalid configuration raises ValueError, missing dependencies raise
+    RuntimeError, and API exceptions propagate. Real construction allocates resources; partial
+    failures attempt cleanup and log secondary errors.
     """
-    # 在导入真实依赖和申请资源前校验，避免无效配置留下半成品网络。
+    # Validate before importing dependencies or allocating resources to avoid partial invalid networks.
     validate_network_config(config)
     deps = dependencies if dependencies is not None else _load_dependencies()
     net = deps.mininet_factory(
@@ -79,7 +85,7 @@ def build_network(
         net._netguardian_config = config
         net._netguardian_stop_attempted = False
         net._netguardian_stop_error = None
-        # T1-02，PDF p.2 Fig.1；RemoteController 仅描述外部 Ryu 端点，不启动 Ryu。
+        # T1-02, PDF p.2 Fig.1: RemoteController describes external Ryu; it does not start Ryu.
         controller = config.controller
         net.addController(
             controller.name, controller=deps.remote_controller_class,
@@ -94,7 +100,7 @@ def build_network(
             net.addHost(host.name, cls=deps.host_class, ip=host.ip, mac=host.mac)
         for link in config.links:
             ports = {}
-            # 不传 host 端的 None，让 Mininet 自己分配 h*-eth0；交换机端明确指定。
+            # Omit None host ports so Mininet assigns h*-eth0; specify switch ports explicitly.
             if link.node1_port is not None:
                 ports["port1"] = link.node1_port
             if link.node2_port is not None:
@@ -108,12 +114,13 @@ def build_network(
 
 
 def start_network(net: Any) -> None:
-    """启动已构建的网络并核对对象清单，不宣称 OpenFlow 或 ping 验证成功。
+    """Start a built network and verify its object inventory, not OpenFlow or ping results.
 
-    参数: net 必须由 build_network 返回，且尚未进入清理。
-    返回: None；start() 返回且 hosts/switches/controllers 名称与数量均符合配置。
-    异常: ValueError 表示无配置归属；RuntimeError 表示已清理或清单不符；API 异常原样传播。
-    副作用: 调用 net.start()；启动或清单检查失败时尽力 stop，保留原始异常。
+    net must come from build_network and must not have entered cleanup. Return None after
+    start succeeds and host/switch/controller names and counts match. Missing configuration
+    raises ValueError; stopped or mismatched networks raise RuntimeError. API errors
+    propagate. Failed startup/inventory checks attempt stop while preserving the primary
+    exception.
     """
     config = getattr(net, "_netguardian_config", None)
     if not isinstance(config, NetworkConfig):
@@ -137,12 +144,12 @@ def start_network(net: Any) -> None:
 
 
 def stop_network(net: Any) -> None:
-    """统一停止入口，避免 finally 与失败处理重复销毁同一网络。
+    """Stop an owned network through a single idempotent cleanup boundary.
 
-    参数: net 为本模块构建的完整或部分网络对象。
-    返回: None；已成功停止时再次调用不执行底层 stop。
-    异常: 原始 stop 异常向正常调用方传播；后续调用重抛已记录的清理异常。
-    副作用: 每个对象最多尝试一次 net.stop()，并保存结果供后续清理入口判断。
+    Accept a complete or partially built object. Return None after successful cleanup;
+    subsequent calls do not repeat net.stop(). A normal caller receives the original stop
+    exception, and later calls re-raise that recorded failure. Each object makes at most one
+    underlying stop attempt.
     """
     if getattr(net, "_netguardian_stop_attempted", False):
         error = getattr(net, "_netguardian_stop_error", None)
@@ -158,7 +165,7 @@ def stop_network(net: Any) -> None:
 
 
 def _run_cli(net: Any) -> None:
-    """仅交互入口加载 Mininet CLI；测试会替换此边界，绝不启动真实 CLI。"""
+    """Load real Mininet CLI only at the interactive boundary, which tests replace."""
     try:
         from mininet.cli import CLI
     except ImportError as error:
@@ -167,12 +174,12 @@ def _run_cli(net: Any) -> None:
 
 
 def main() -> None:
-    """构建、启动并进入 CLI，任何退出路径都进入 finally 清理。
+    """Build, start and enter CLI, reaching finally cleanup on every exit path.
 
-    参数: 无，使用 NETWORK_CONFIG 和延迟加载的真实依赖。
-    返回: None，CLI 正常退出且清理成功。
-    异常: 构建/启动/CLI/正常清理异常向脚本调用者传播，产生非零退出状态。
-    副作用: 真实运行会操作 Mininet；异常清理错误仅记日志，不掩盖先发生的异常。
+    Use NETWORK_CONFIG and lazily loaded dependencies; take no arguments. Return None only
+    after CLI and cleanup succeed. Construction/startup/CLI/normal cleanup errors propagate
+    for a nonzero script exit. Real execution creates network resources; secondary failure
+    cleanup errors are logged without masking the primary failure.
     """
     net = None
     try:

@@ -1,8 +1,9 @@
-"""h7 的标准库并发 TCP 服务（T3-03，PDF p.3），不导入 Mininet/Ryu。
+"""Serve concurrent line-framed TCP on h7 using the standard library (T3-03, PDF p.3).
 
-start_server 用 h7.popen 启动本文件并等待真实 listen 就绪行；TCPService 仅在
-namespace 子进程或测试注入的 socketserver 中工作。每行一个 payload，每行回复
-OK；每客户端一个线程，连接记录写 stderr，停止时关闭所有持有 socket 并等待线程。
+No Mininet/Ryu imports are needed. start_server uses h7.popen and waits for actual listen
+readiness. TCPService runs in that namespace or an injected test server. Each payload line
+receives OK; clients use separate threads, log to stderr, and their owned sockets/threads are
+closed/joined on stop.
 """
 
 import argparse
@@ -29,12 +30,15 @@ LOGGER = logging.getLogger(__name__)
 
 
 class _Handler(socketserver.BaseRequestHandler):
-    """每客户端线程读取有界换行帧；连接断开/超时只结束本客户端。"""
+    """Read bounded newline frames in each client thread; client failure affects only that
+    connection.
+    """
 
     def handle(self) -> None:
-        """无参数，从框架self.request消费帧并响应，返回None，登记/清理本客户端socket。
+        """Consume/respond to self.request frames and track/clean the client socket; return None.
 
-        T3-03：按换行重组拆包/粘包，socket错误记日志并结束本连接，不伪造接收量。
+        Take no arguments. Reassemble split/coalesced stream data by newline. Log socket
+        errors and end the connection without fabricating received-byte counts (T3-03).
         """
         service = self.server.service
         received, error, buffer = 0, "", b""
@@ -46,7 +50,7 @@ class _Handler(socketserver.BaseRequestHandler):
                 try:
                     data = self.request.recv(4096)
                 except socket.timeout:
-                    continue  # 空闲不关闭持久连接；stop 会主动唤醒/关闭这个 socket。
+                    continue  # Keep idle persistent connections open; stop explicitly wakes/closes the socket.
                 if not data:
                     if buffer:
                         error = "客户端断开时存在不完整 payload"
@@ -70,7 +74,9 @@ class _Handler(socketserver.BaseRequestHandler):
 
 
 class _ThreadedServer(socketserver.ThreadingTCPServer):
-    """每个客户端独立处理；非 daemon 线程配合显式 shutdown/close，避免静默丢任务。"""
+    """Use independent non-daemon client threads with explicit shutdown/close so unfinished work
+    is not silently discarded.
+    """
 
     allow_reuse_address = True
     daemon_threads = False
@@ -78,14 +84,17 @@ class _ThreadedServer(socketserver.ThreadingTCPServer):
 
 
 class TCPService:
-    """单个 listener 生命周期；构造不监听，start 后 server.server_address 为绑定地址。
+    """Own one listener lifecycle; construction does not listen, start binds
+    server.server_address.
 
-    clients/lock 跟踪本服务 socket，停止不影响其他进程；重复 stop 安全。
-    测试可注入 server_factory，不需要在 Windows 打开监听端口。
+    clients/lock track this service's sockets. Stop affects no unrelated process and is
+    idempotent. Tests may inject server_factory without opening a Windows listener.
     """
 
     def __init__(self, bind_ip: str, port: int, server_factory: Any = _ThreadedServer) -> None:
-        """保存绑定参数；非法 port 抛 ValueError；无 socket 或线程副作用。"""
+        """Store binding settings; invalid port raises ValueError without socket or thread side
+        effects.
+        """
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("TCP port 必须为 1..65535")
         self.bind_ip, self.port, self.factory = bind_ip, port, server_factory
@@ -96,9 +105,10 @@ class TCPService:
         self.stopping = threading.Event()
 
     def start(self) -> "TCPService":
-        """绑定/监听后启动一个 accept 线程，返回 self；绑定错误原样传播并清理。
+        """Bind/listen, start one accept thread and return self; propagate binding errors with
+        cleanup.
 
-        每客户端由 ThreadingTCPServer 启动处理线程；不能重复启动同一对象。
+        ThreadingTCPServer starts per-client handlers. An instance cannot be started twice.
         """
         if self.server is not None or self.stopping.is_set():
             raise RuntimeError("TCPService 已启动或已停止")
@@ -119,9 +129,11 @@ class TCPService:
         return self
 
     def stop(self) -> None:
-        """无参数，先停止accept，再关闭本服务客户端并等待线程，成功返回None。
+        """Stop accepts, close owned clients and join threads; take no arguments and return None
+        on success.
 
-        只处理本实例资源；底层关闭错误或线程未退出的RuntimeError传播，重复stop不重复执行。
+        Repeated calls do not repeat cleanup. Underlying close errors or RuntimeError for an
+        unjoined accept thread propagate; no unrelated resources are affected.
         """
         if self.stopping.is_set():
             return
@@ -135,7 +147,7 @@ class TCPService:
             try:
                 client.shutdown(socket.SHUT_RDWR)
             except OSError:
-                pass  # 已断开的客户端仍会由各自 handler finally 清理。
+                pass  # Each handler's finally block still cleans clients that already disconnected.
             client.close()
         self.server.server_close()
         self.thread.join(timeout=config.SERVER_SETTINGS.shutdown_timeout_s)
@@ -144,11 +156,13 @@ class TCPService:
 
 
 def start_server(h7_host: Any, port: int = config.SERVER_SETTINGS.port) -> Any:
-    """在 h7 namespace 启动服务，读取 READY 后返回拥有的 Popen；错误时终止该进程。
+    """Start h7's namespace service and return its owned Popen only after a READY record.
 
-    参数必须是 h7 Host 和合法 port；等待有界，stdout 只含就绪记录，不靠 sleep 猜测。
-    返回Popen由调用方stop_server回收；非法参数抛ValueError，READY/reader/超时错误
-    传播并清理进程/输出句柄，二次清理错误仅日志记录，不覆盖原异常（T3-03/T5-01）。
+    Require h7 Host and a valid port. Readiness waits are bounded; stdout contains the
+    readiness record, not a guessed sleep. The caller must pass the handle to stop_server.
+    Invalid parameters raise ValueError. READY/reader/timeout failures propagate after
+    process/pipe cleanup; secondary cleanup errors are logged without replacing the primary
+    exception (T3-03/T5-01).
     """
     if h7_host.name != config.PROTECTED_SERVER_HOST or type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("server 必须由 h7 Host 启动并使用合法 TCP port")
@@ -158,7 +172,9 @@ def start_server(h7_host: Any, port: int = config.SERVER_SETTINGS.port) -> Any:
     ready = queue.Queue(maxsize=1)
 
     def read_ready() -> None:
-        """只读取一条就绪行；失败/EOF 也传给等待方，不在子线程吞异常。"""
+        """Read one readiness line and deliver errors/EOF to the waiting owner instead of hiding
+        reader-thread failures.
+        """
         try:
             ready.put(process.stdout.readline())
         except Exception as error:
@@ -167,7 +183,7 @@ def start_server(h7_host: Any, port: int = config.SERVER_SETTINGS.port) -> Any:
     reader = None
     reader_started = False
     try:
-        # popen已成功，连reader创建/启动失败也必须回收拥有的h7进程。
+        # popen already succeeded, so reader creation/startup failures must also reclaim h7's process.
         reader = threading.Thread(target=read_ready, daemon=True)
         reader.start()
         reader_started = True
@@ -195,9 +211,10 @@ def start_server(h7_host: Any, port: int = config.SERVER_SETTINGS.port) -> Any:
 
 
 def stop_server(server_handle: Any) -> None:
-    """结束start_server返回的server_handle并finally关闭stdout，成功返回None。
+    """Stop the owned server_handle and close stdout in finally; return None on success.
 
-    仅清理拥有的进程，可重复调用；超时/进程错误传播，不按名称杀其他服务（T5-01）。
+    Only handles returned by start_server are owned. Repeat calls are safe; timeout/ process
+    errors propagate. Do not kill other services by name (T5-01).
     """
     try:
         _stop_process(server_handle)
@@ -207,10 +224,12 @@ def stop_server(server_handle: Any) -> None:
 
 
 def main(argv: Optional[list] = None) -> None:
-    """解析可选argv（None读取命令行）在h7 namespace监听，退出成功返回None。
+    """Parse optional argv and listen in h7's namespace; return None on successful shutdown.
 
-    listen后才输出READY；SIGINT/SIGTERM触发有序停止。参数错误由argparse退出，
-    namespace/绑定/线程错误传播，finally关闭服务；宿主不能误启动实验（T3-03）。
+    None reads command-line arguments. Emit READY only after listening. SIGINT/SIGTERM request
+    orderly stop. argparse reports parameter errors; namespace/bind/thread errors propagate
+    and finally closes the service. The namespace guard prevents accidental host execution
+    (T3-03).
     """
     parser = argparse.ArgumentParser(description="Task 3 h7 TCP server (Mininet namespace only)")
     parser.add_argument("--port", type=int, default=config.SERVER_SETTINGS.port)

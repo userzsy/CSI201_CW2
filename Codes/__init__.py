@@ -1,5 +1,6 @@
-"""NetGuardian Python 包：组织五个课程模块及其辅助模块（S-02/03，PDF p.6）。
+"""Organize the five NetGuardian coursework modules and their helpers (S-02/03, PDF p.6).
 
-本文件只标识包，不导入控制器或启动实验；Ryu/Mininet 依赖保留在各自运行边界。
-Windows 可导入纯模块，原生 Ubuntu/OpenFlow 与真实性能验证仍待完成。
+Importing this package does not load the controller or start experiments. Ryu and Mininet
+remain behind their runtime boundaries. Pure modules are usable on Windows; native network and
+performance validation is recorded in the phase evidence.
 """

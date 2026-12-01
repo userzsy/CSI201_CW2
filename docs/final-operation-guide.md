@@ -1,17 +1,24 @@
-# Final operation guide — frozen NetGuardian code
+# Final operation guide — reviewed NetGuardian code
+
+Phase12 reviewed source: English explanations only, with unchanged executable AST,
+runtime strings and parameters. The native smoke uses an isolated copy containing
+only the eleven Codes modules. Final commit/tree/deployment verification is recorded
+in the external Phase12 Environment/final-handoff.json; this guide avoids self-referencing
+its containing commit. Full performance commands below are for later authorized use;
+Phase12 does not repeat the five-run coursework evaluation.
 
 ## 1. 运行环境、目录和权限
 
 冻结部署目录（本阶段最终部署创建，完整SHA见外部final-handoff）：
 
 ```bash
-PROJECT=/home/can201/CSI201_CW2_Final_114118
+PROJECT=/home/can201/CSI201_CW2_Reviewed_122750
 cd "$PROJECT"
 python3 --version
 ```
 
 使用 CSI201_CW2_Ubuntu，2CPU/4096MiB，Ubuntu20.04.4、Python3.8.10、Mininet2.3.0.dev6、Ryu4.34、OVS2.13.8、OpenFlow1.3。
-Phase11当前kernel5.15.0-139；Phase9/10实测kernel5.15.0-46。Phase9 OVS2.13.5，Phase10 OVS2.13.8。历史结果按其原环境解释。
+Phase12当前kernel5.15.0-139；Phase9/10实测kernel5.15.0-46。Phase9 OVS2.13.5，Phase10 OVS2.13.8。历史结果按其原环境解释。
 本指南不要求安装、升级、降级软件或SSH。网络创建、Ryu与namespace命令需要sudo；密码由用户直接在虚拟机输入。
 源代码和Codes/results须在native guest文件系统；Shared Folder仅用于传输。不要在Windows运行真实网络。
 所有步骤互斥：先结束上一网络/Controller，确认6633空闲再创建下一个。不要运行全局mn -c/pkill。

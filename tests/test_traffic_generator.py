@@ -1,6 +1,6 @@
-"""Task 3 流量单测：假 Host/socket/clock/ping，无 Windows 或 Mininet 网络操作。
-
-RTM：T3-02..05、T4-03及T5-01/07；假socket/clock不产生或验证wire pps。
+"""Test Task 3 traffic with fake Host/socket/clock/ping objects, without Windows or Mininet
+networking. RTM: T3-02..05, T4-03 and T5-01/07; these fixtures neither produce nor verify wire
+pps.
 """
 
 from dataclasses import asdict
@@ -19,85 +19,95 @@ from Codes import config, traffic_generator as traffic
 
 
 class Clock:
-    """可推进 monotonic 时钟，限速测试不消耗真实时间。"""
+    """Provide an advanceable monotonic clock without real pacing delays."""
 
     def __init__(self) -> None:
-        """从 0 秒开始，仅建立内存状态。"""
+        """Initialize in-memory time at zero seconds."""
         self.value = 0.0
 
     def __call__(self) -> float:
-        """返回当前测试秒数，无 I/O。"""
+        """Return current test seconds without I/O."""
         return self.value
 
     def sleep(self, seconds: float) -> None:
-        """推进时钟而非真实 sleep，保留每次正等待的精确累计。"""
+        """Advance fake time and accumulate positive waits without real sleep."""
         self.value += seconds
 
 
 class FakeSocket:
-    """记录 bind/connect/send/close，不创建真实 socket，模拟部分响应与失败。"""
+    """Record bind/connect/send/close and simulate partial replies and failures without real
+    sockets.
+    """
 
     def __init__(self, fail: bool = False) -> None:
-        """保存失败开关及调用状态，无网络副作用。"""
+        """Store failure switches and call state without network effects."""
         self.fail = fail
         self.closed = False
         self.messages = []
         self.responses = []
 
     def settimeout(self, seconds: float) -> None:
-        """记录有界连接/响应 timeout。"""
+        """Record bounded connection/response timeouts."""
         self.timeout = seconds
 
     def setsockopt(self, *args: object) -> None:
-        """记录 TCP_NODELAY 参数，不改变操作系统设置。"""
+        """Record TCP_NODELAY arguments without changing OS settings."""
         self.option = args
 
     def bind(self, address: tuple) -> None:
-        """记录指定源 IP/端口，端口 0 由假 OS 分配。"""
+        """Record source IP/port and simulate OS allocation for port zero."""
         self.bound = address
 
     def connect(self, address: tuple) -> None:
-        """记录目的，按夹具抛 OSError 模拟缓解期间连接失败。"""
+        """Record the destination and inject OSError to represent mitigation-time connection
+        failure.
+        """
         self.destination = address
         if self.fail:
             raise OSError("injected connect failure")
 
     def getsockname(self) -> tuple:
-        """返回假实际源端口，避免把普通 TCP 的 bind0 当作线上五元组。"""
+        """Return the fixture-assigned source port rather than reporting bind0 as the on-wire
+        tuple.
+        """
         return self.bound[0], self.bound[1] or 12345
 
     def sendall(self, payload: bytes) -> None:
-        """记录帧，并拆分应答，验证客户端正确处理 TCP 流的部分 recv。"""
+        """Record frames and split replies to test partial recv handling."""
         self.messages.append(payload)
         self.responses.extend([b"O", b"K\n"])
 
     def recv(self, size: int) -> bytes:
-        """返回一个预置片段，不读取真实网络。"""
+        """Return one supplied fragment without reading a network."""
         return self.responses.pop(0)
 
     def close(self) -> None:
-        """记录清理，供正常/异常/中断路径断言。"""
+        """Record cleanup for normal, error and interruption assertions."""
         self.closed = True
 
 
 class TrafficTests(unittest.TestCase):
-    """每项测试返回 None，断言需求语义和资源归属，不验证真实网络速率。"""
+    """Check requirement semantics and resource ownership without validating real rates; tests
+    return None.
+    """
 
     def options(self, mode: str = "tcp", **overrides: object) -> SimpleNamespace:
-        """建立测试参数；预期速率/尝试次数由测试独立指定。"""
+        """Create options with independently specified expected rates and attempt counts."""
         values = dict(mode=mode, source="h8" if mode == "high-rate-tcp" else "h1",
                       destination="h7", rate=2.0, duration=2.0, port=5001, payload_size=8, count=None)
         values.update(overrides)
         return SimpleNamespace(**values)
 
     def validate(self, **overrides: object) -> None:
-        """用同一参数表调用公共纯校验，无进程/socket。"""
+        """Call public pure validation using the same options without processes or sockets."""
         options = self.options(**overrides)
         traffic.validate_parameters(options.mode, options.source, options.destination, options.rate,
                                     options.duration, options.port, options.payload_size, options.count)
 
     def test_argument_validation_before_process(self) -> None:
-        """拒绝 NaN/inf/布尔、非法端口/长度/名称/模式，不能构造 shell 输入。"""
+        """Reject NaN, infinity, bool and invalid ports, sizes, names or modes before
+        constructing process input.
+        """
         for values in (dict(rate=0), dict(rate=float('nan')), dict(rate=float('inf')), dict(duration=-1),
                        dict(duration=True), dict(port=True), dict(port=65536), dict(payload_size=0),
                        dict(payload_size=65537), dict(source="h1; touch bad"), dict(destination="h9"),
@@ -106,14 +116,18 @@ class TrafficTests(unittest.TestCase):
                 self.validate(**values)
 
     def test_high_rate_scope_and_port_budget(self) -> None:
-        """仅允许 h8->h7；预算超过源端口池时在发送前失败，绝不回绕复用。"""
+        """Allow high-rate traffic only from h8 to h7 and reject exhausted source-port budgets
+        without wraparound.
+        """
         self.validate(mode="high-rate-tcp", source="h8")
         for values in (dict(source="h1"), dict(rate=50000, duration=2)):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 self.validate(mode="high-rate-tcp", **values)
 
     def test_icmp_argv_rate_duration_count(self) -> None:
-        """Linux ping用参数列表、源IP/间隔/计数；时长由父进程限制，不拼接shell。"""
+        """Build Linux ping argv with source IP, interval and count; enforce duration in the
+        parent without shell interpolation.
+        """
         process = Mock(returncode=0)
         process.communicate.return_value = ("4 packets transmitted, 3 received, 25% packet loss", "")
         process.poll.return_value = 0
@@ -125,7 +139,9 @@ class TrafficTests(unittest.TestCase):
         self.assertEqual((result.attempts, result.packets_received, result.successful_connections), (4, 3, 0))
 
     def test_icmp_count_cap_does_not_enable_ping_reply_deadline(self) -> None:
-        """P9-01/T3-02：无回复时-c仍须限制发送数，父进程独立限制duration。"""
+        """Check P9-01/T3-02: -c limits sends without replies while the parent independently
+        limits duration.
+        """
         process = Mock(returncode=1)
         process.communicate.return_value = ("3 packets transmitted, 0 received, 100% packet loss", "")
         process.poll.return_value = 1
@@ -139,7 +155,7 @@ class TrafficTests(unittest.TestCase):
         self.assertEqual(result.errors, [])
 
     def test_icmp_duration_interrupt_and_actual_summary(self) -> None:
-        """到期对 ping 发 SIGINT 后解析实际统计，不把计划发送量当实际发送数。"""
+        """Send SIGINT on duration expiry and parse actual ping counts rather than planned sends."""
         process = Mock(returncode=1)
         process.poll.return_value = 1
         process.communicate.side_effect = [subprocess.TimeoutExpired("ping",2), ("2 packets transmitted, 0 received", "")]
@@ -149,7 +165,7 @@ class TrafficTests(unittest.TestCase):
         self.assertEqual(result.attempts, 2)
 
     def test_icmp_bad_output_and_interrupt_cleanup(self) -> None:
-        """无统计或中断必须报告错误并清理 ping，不能输出虚构结果。"""
+        """Report missing statistics or interruption and clean up ping without invented results."""
         for outcome in (("bad", "permission denied"), KeyboardInterrupt()):
             process = Mock()
             process.poll.return_value = None
@@ -164,7 +180,9 @@ class TrafficTests(unittest.TestCase):
             process.terminate.assert_called_once()
 
     def test_normal_tcp_one_persistent_connection_and_pacing(self) -> None:
-        """两秒、每秒两条应用消息只建一次连接；响应部分接收仍完整处理。"""
+        """Use one persistent connection for two messages/s over two seconds and assemble partial
+        replies.
+        """
         clock, client = Clock(), FakeSocket()
         factory = Mock(return_value=client)
         result = traffic._tcp_worker(self.options(), threading.Event(), factory, clock, clock.sleep)
@@ -176,7 +194,9 @@ class TrafficTests(unittest.TestCase):
         factory.assert_called_once_with(socket.AF_INET,socket.SOCK_STREAM)
 
     def test_icmp_cleanup_error_keeps_primary_and_closes_output_streams(self) -> None:
-        """T3-02/T5-01：ping停止失败仍关闭双管道；已有worker异常优先，无原异常则报告清理失败。"""
+        """Check T3-02/T5-01: close both ping pipes on stop failure and preserve a primary worker
+        error.
+        """
         for primary in (None,RuntimeError('fixture ping read failed')):
             process = Mock(returncode=0,stdout=io.StringIO(),stderr=io.StringIO())
             process.communicate.return_value = ('1 packets transmitted, 1 received','')
@@ -192,7 +212,9 @@ class TrafficTests(unittest.TestCase):
             self.assertTrue(process.stderr.closed)
 
     def test_high_rate_distinct_ports_and_per_connection_results(self) -> None:
-        """四次连接使用四个不同源端口，每次一帧并关闭，不复用持久连接。"""
+        """Use four distinct source ports for four connections, each sending one frame and
+        closing.
+        """
         clock, clients = Clock(), [FakeSocket() for _ in range(4)]
         result = traffic._tcp_worker(self.options(mode="high-rate-tcp"), threading.Event(),
                                      Mock(side_effect=clients),clock,clock.sleep)
@@ -202,14 +224,14 @@ class TrafficTests(unittest.TestCase):
         self.assertTrue(all('ended_at' in row for row in result.records))
 
     def test_pacing_clock_crossing_due_never_requests_negative_sleep(self) -> None:
-        """T3-04：两次clock读取间跨过发送点仍须限速完成，不能向sleep传负数而崩溃。"""
+        """Check T3-04: handle a due time crossed between clock reads without negative sleep."""
         current = [0.0]
         def clock() -> float:
-            """每次读取推进70ms，模拟线程调度使due在计算等待量前已经过去。"""
+            """Advance 70 ms per read so scheduling can cross due before wait calculation."""
             current[0] += 0.07
             return current[0]
         def sleep(seconds: float) -> None:
-            """像真实time.sleep拒绝负数，同时仅推进内存时钟。"""
+            """Reject negative waits like time.sleep while advancing only in-memory time."""
             if seconds < 0:
                 raise ValueError('sleep length must be non-negative')
             current[0] += seconds
@@ -220,7 +242,9 @@ class TrafficTests(unittest.TestCase):
         self.assertTrue(client.closed)
 
     def test_failures_consume_ports_and_do_not_crash(self) -> None:
-        """模拟缓解拒绝两次后恢复；失败也占用端口、记录错误并继续限速。"""
+        """Consume ports and record errors during two rejected connections, then recover while
+        retaining pacing.
+        """
         clock, clients = Clock(), [FakeSocket(True),FakeSocket(True),FakeSocket(),FakeSocket()]
         result = traffic._tcp_worker(self.options(mode="high-rate-tcp"),threading.Event(),
                                      Mock(side_effect=clients),clock,clock.sleep)
@@ -230,14 +254,16 @@ class TrafficTests(unittest.TestCase):
         self.assertTrue(all(c.closed for c in clients))
 
     def test_persistent_connection_failure_does_not_reconnect(self) -> None:
-        """普通 TCP 不因失败退化为高速重连；失败计数和错误信息可解释。"""
+        """Keep normal TCP persistent without converting failure into rapid reconnects."""
         clock, client = Clock(), FakeSocket(True)
         result = traffic._tcp_worker(self.options(),threading.Event(),Mock(return_value=client),clock,clock.sleep)
         self.assertEqual((result.attempts,result.failed_connections),(1,1))
         self.assertTrue(client.closed)
 
     def test_bind_failure_does_not_claim_a_connection_was_attempted(self) -> None:
-        """T3-05/T5-07：bind失败没有发出connect，不能让编排器把本机错误当作网络阻断。"""
+        """Check T3-05/T5-07: a bind failure before connect cannot be counted as observed network
+        blocking.
+        """
         clock,client = Clock(),FakeSocket()
         client.bind = Mock(side_effect=OSError('fixture bind failed'))
         result = traffic._tcp_worker(self.options(),threading.Event(),Mock(return_value=client),clock,clock.sleep)
@@ -246,7 +272,7 @@ class TrafficTests(unittest.TestCase):
         self.assertTrue(client.closed)
 
     def test_response_error_is_distinct_from_connect_failure(self) -> None:
-        """连接成功但 payload 响应失败：保留连接成功计数，单独记录消息错误。"""
+        """Keep successful connection counts separate from later payload-response errors."""
         clock, client = Clock(), FakeSocket()
         client.recv = Mock(return_value=b"")
         result = traffic._tcp_worker(self.options(),threading.Event(),Mock(return_value=client),clock,clock.sleep)
@@ -255,10 +281,12 @@ class TrafficTests(unittest.TestCase):
         self.assertTrue(client.closed)
 
     def test_clean_stop_during_long_pacing_wait(self) -> None:
-        """停止标志在低速等待期间也被频繁检查，不必等到下个很远的发送时刻。"""
+        """Check stop frequently during long low-rate waits rather than waiting until the next
+        send.
+        """
         clock, stop, client = Clock(), threading.Event(), FakeSocket()
         def sleep(seconds: float) -> None:
-            """推进短等待并模拟停止信号，不产生真实等待。"""
+            """Advance a short wait and simulate a stop signal without real waiting."""
             clock.sleep(seconds)
             stop.set()
         result = traffic._tcp_worker(self.options(rate=0.1,duration=20),stop,Mock(return_value=client),clock,sleep)
@@ -267,7 +295,9 @@ class TrafficTests(unittest.TestCase):
         self.assertTrue(client.closed)
 
     def test_namespace_host_process_and_consistent_result(self) -> None:
-        """所有公开模式经过源 Host.popen，worker JSON 返回统一结构。"""
+        """Run all public modes through the source Host.popen and parse a consistent worker JSON
+        schema.
+        """
         result = traffic.TrafficResult("tcp","2026-11-23T00:00:00Z",ended_at="2026-11-23T00:00:02Z")
         process = Mock(returncode=0)
         process.poll.return_value = 0
@@ -283,7 +313,7 @@ class TrafficTests(unittest.TestCase):
             self.assertIn(str(Path(traffic.__file__).resolve()),call.args[0])
 
     def test_worker_process_timeout_cleanup(self) -> None:
-        """Host 子进程到期或退出失败不能留在后台，也不返回伪成功 summary。"""
+        """Reap timed-out or failed Host workers without returning a false successful summary."""
         process = Mock()
         process.poll.return_value = None
         process.communicate.side_effect = subprocess.TimeoutExpired("worker",1)
@@ -295,7 +325,9 @@ class TrafficTests(unittest.TestCase):
         process.kill.assert_called_once()
 
     def test_namespace_guard_and_cli_validation(self) -> None:
-        """宿主 namespace/Windows 被拒绝；--help 无网络，非法参数先于 namespace 检查。"""
+        """Reject Windows/root-namespace execution, keep --help network-free and validate
+        arguments before namespace checks.
+        """
         with patch.object(traffic.sys,"platform","win32"), self.assertRaises(RuntimeError):
             traffic.ensure_namespace("h1")
         with patch.object(traffic.sys,"platform","linux"), patch.object(traffic.os,"stat",return_value=SimpleNamespace(st_ino=1)), self.assertRaises(RuntimeError):
@@ -305,7 +337,9 @@ class TrafficTests(unittest.TestCase):
         guard.assert_not_called()
 
     def test_pure_modules_import_without_ryu_or_mininet(self) -> None:
-        """新模块只依赖标准库；在干净子进程拦截网络框架导入。"""
+        """Check standard-library-only modules in a clean subprocess that blocks Ryu/Mininet
+        imports.
+        """
         code = """
 import builtins
 original = builtins.__import__

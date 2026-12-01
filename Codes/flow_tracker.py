@@ -1,8 +1,9 @@
-"""Task 4 纯 Python 五元组、generation 生命周期和固定窗口速率（PDF pp.4-5）。
+"""Model Task 4 five-tuples, generations and fixed-window rates without Ryu or I/O (PDF pp.4-5).
 
-初始 SYN 只建候选，入口 Flow Statistics 确认后才计一次。实际 FlowRemoved 退休
-该代后才允许 tuple 重用；FIN/RST/重复 SYN 不自行宣布新连接。旧 OpenFlow match
-仍在时无法可靠识别重用，故高速生成器必须用不同源端口。本模块无 Ryu/I/O/线程。
+An initial SYN creates a candidate; ingress FlowStats confirms it once. Only actual
+FlowRemoved retires a generation for tuple reuse; FIN/RST/repeated SYN alone do not announce a
+new connection. Reuse cannot be reliably distinguished while the old OpenFlow match exists, so
+high-rate traffic uses distinct source ports. No threads or external resources are owned here.
 """
 
 from dataclasses import dataclass
@@ -19,7 +20,9 @@ else:
 
 @dataclass(frozen=True)
 class TCPFlowKey:
-    """完整方向五元组，不可变且可哈希；反方向不同，protocol 必须为 TCP。"""
+    """Represent a complete directional, immutable, hashable TCP five-tuple; reverse traffic has
+    a different key.
+    """
 
     src_ip: str
     dst_ip: str
@@ -28,7 +31,9 @@ class TCPFlowKey:
     protocol: int = config.TCP_PROTOCOL
 
     def __post_init__(self) -> None:
-        """规范裸 IPv4，校验观测端口 0..65535；非法字段抛 ValueError，无 I/O。"""
+        """Normalize bare IPv4 addresses and validate observed ports 0..65535; raise ValueError
+        without I/O.
+        """
         for name in ("src_ip", "dst_ip"):
             value = getattr(self, name)
             if not isinstance(value, str):
@@ -41,7 +46,9 @@ class TCPFlowKey:
 
 
 class ConfirmationState(str, Enum):
-    """统计确认与速率资格分开表示；过迟/缓解前旧候选可确认存在但不重计数。"""
+    """Separate statistics confirmation from rate eligibility; late/suppressed candidates may
+    exist without being recounted.
+    """
 
     CANDIDATE = "CANDIDATE"
     CONFIRMED = "CONFIRMED"
@@ -51,9 +58,10 @@ class ConfirmationState(str, Enum):
 
 @dataclass
 class FlowRecord:
-    """tuple 当前代的活动状态；first_seen 归属窗口，confirmation 只记首次确认。
+    """Track the active generation of one tuple and its first confirmation.
 
-    active 在 FlowRemoved/断连后为 False，退休记录从活动表移除，计数不因移除撤销。
+    first_seen determines window membership. FlowRemoved/disconnection sets active False and
+    removes the active record; retirement does not undo a confirmed count.
     """
 
     key: TCPFlowKey
@@ -69,7 +77,9 @@ class FlowRecord:
 
 @dataclass(frozen=True)
 class RateWindow:
-    """封闭的 [start,end) 固定窗口结果；空窗口为 0，严格 rate > threshold 才可疑。"""
+    """Represent a closed [start,end) window; empty windows have rate zero and suspicion requires
+    rate > threshold.
+    """
 
     index: int
     start_mono_s: float
@@ -81,9 +91,10 @@ class RateWindow:
 
 
 def ingress_location(host_name: str) -> Tuple[int, int]:
-    """按 host_name 从集中配置返回 (接入DPID int, 交换机端口 int)，无I/O。
+    """Return (ingress DPID int, switch port int) for a configured host, without I/O.
 
-    T4-01的单点计数位置由拓扑推导；未知主机/无接入链路抛 ValueError。
+    Derive the single counting location from topology (T4-01). Unknown hosts or missing access
+    links raise ValueError.
     """
     host = next((h for h in config.NETWORK_CONFIG.hosts if h.name == host_name), None)
     if host is None:
@@ -98,21 +109,27 @@ def ingress_location(host_name: str) -> Tuple[int, int]:
 
 
 def _time(value: float) -> None:
-    """校验 monotonic 秒数；NaN/无穷/负数/布尔值抛 ValueError，无副作用。"""
+    """Reject nonfinite, negative or boolean monotonic-second values with ValueError and no side
+    effects.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
         raise ValueError("monotonic timestamp 必须为有限非负秒数")
 
 
 class FlowTracker:
-    """入口单点候选/确认计数器，拥有活动代、开放窗口计数及短期退休 tombstone。
+    """Own ingress candidates/generations, open-window counts and short-lived retirement
+    tombstones.
 
-    窗口由 epoch 锚定，按 SYN first_seen 归属；关闭延迟默认 poll+reply=3秒。
-    宽限结束及之后的确认标 LATE，不追改已发布结果。此模型不是完整 TCP 状态机。
+    Windows are epoch-anchored and assigned by SYN first_seen, with default poll+reply grace
+    of 3 seconds. Confirmations at or after grace expiry are LATE and cannot rewrite published
+    results. This is not a complete TCP state machine.
     """
 
     def __init__(self, settings: config.IDSConfig = config.IDS_SETTINGS, epoch_mono_s: float = 0.0,
                  confirmation_grace_s: float = config.MONITORING_SETTINGS.poll_interval_s + config.MONITORING_SETTINGS.reply_timeout_s) -> None:
-        """建立纯内存状态；时间/宽限非法抛 ValueError，无 Ryu 或文件副作用。"""
+        """Initialize memory only; invalid epoch/grace raises ValueError without Ryu or file side
+        effects.
+        """
         _time(epoch_mono_s)
         _time(confirmation_grace_s)
         self.settings, self.epoch, self.grace = settings, epoch_mono_s, confirmation_grace_s
@@ -128,24 +145,29 @@ class FlowTracker:
         self.suppressed_through = -1.0
 
     def is_target(self, key: TCPFlowKey, dpid: int) -> bool:
-        """比较方向 key 与观察 dpid，返回是否为配置目标且处于源入口的 bool。
+        """Return whether a TCPFlowKey observed at dpid matches the configured ingress target.
 
-        T4-01/02：下游/反向观察不计数；输入须为TCPFlowKey，不修改状态或产生I/O。
+        Downstream/reverse observations do not count (T4-01/02). Neither state nor I/O is
+        changed.
         """
         return (key.src_ip == self.source_ip and key.dst_ip == self.destination_ip
                 and key.protocol == self.settings.target_protocol and dpid == self.ingress_dpid)
 
     def _window_index(self, timestamp: float) -> int:
-        """[epoch+kW,epoch+(k+1)W) 划窗，精确边界属于下一窗口。"""
+        """Assign [epoch+kW, epoch+(k+1)W) windows; an exact upper boundary belongs to the next
+        window.
+        """
         return math.floor((timestamp - self.epoch) / self.settings.monitoring_interval_s)
 
     def record_packet_in(self, key: TCPFlowKey, ingress_dpid: int, tcp_flags: int,
                          observed_mono_s: float) -> Optional[FlowRecord]:
-        """初始 SYN 建候选，重复/非初始包返回已有代；非目标/过旧观察返回 None。
+        """Create initial-SYN candidates; return an existing generation for duplicate/noninitial
+        packets.
 
-        时间/flags 非法抛 ValueError；不为下游、SYN-ACK、FIN/RST 新建候选或计数。
-        key为方向五元组，ingress_dpid为观察点，tcp_flags为9-bit值，observed_mono_s为秒。
-        返回FlowRecord或None；只更新内存候选，T4-04计数必须等待confirm_flow。
+        Return None for nontarget/stale observations. Invalid times or 9-bit flags raise
+        ValueError. key is directional, ingress_dpid identifies the observer, and
+        observed_mono_s is in seconds. Downstream, SYN-ACK, FIN and RST create no new
+        candidate/count. Only candidate memory changes; confirm_flow must count it (T4-04).
         """
         _time(observed_mono_s)
         if type(tcp_flags) is not int or not 0 <= tcp_flags <= 0x1FF:
@@ -165,13 +187,16 @@ class FlowTracker:
 
     def confirm_flow(self, key: TCPFlowKey, ingress_dpid: int, generation: int,
                      confirmed_mono_s: float, stats_request_mono_s: Optional[float] = None) -> bool:
-        """完整入口 Flow Statistics 确认当前代；返回是否首次纳入窗口计数。
+        """Confirm a generation from complete ingress FlowStats; return whether it first enters a
+        window count.
 
-        cookie/generation 对应由控制器核对；错代/下游/无候选/重复确认不计数。
-        确认不可早于 SYN，且必须早于窗口结束加宽限，边界本身为 LATE。
-        已退休候选仅在 stats_request_mono_s 不晚于移除时可由迟到快照确认，不影响新代。
-        key/入口/generation标识候选；两个时间参数为monotonic秒，非法时间抛ValueError。
-        返回bool表示本次是否计新流；只更新内存，不做I/O（T4-01/04/05）。
+        The controller checks cookie/generation correlation. Wrong generation, downstream,
+        missing candidate or duplicate confirmation never counts. Confirmation must follow SYN
+        and precede window end plus grace; the boundary itself is LATE. A retired candidate
+        accepts a delayed snapshot only if stats_request_mono_s is no later than removal,
+        without affecting its replacement. key/ingress/generation identify the candidate; both
+        times use monotonic seconds and invalid times raise ValueError. Only memory changes;
+        no I/O occurs (T4-01/04/05).
         """
         _time(confirmed_mono_s)
         if stats_request_mono_s is not None:
@@ -185,7 +210,7 @@ class FlowTracker:
                 or record.confirmation_mono_s is not None or confirmed_mono_s < record.first_seen_mono_s):
             return False
         if not record.active and (stats_request_mono_s is None or stats_request_mono_s > record.removed_mono_s):
-            return False  # 只有移除前发出的快照，才有资格在回复迟到时确认旧代。
+            return False  # Only snapshots requested before removal may confirm a retired generation on a late reply.
         record.confirmation_mono_s = confirmed_mono_s
         index = self._window_index(record.first_seen_mono_s)
         deadline = self.epoch + (index + 1) * self.settings.monitoring_interval_s + self.grace
@@ -202,10 +227,12 @@ class FlowTracker:
 
     def remove_flow(self, key: TCPFlowKey, ingress_dpid: int, generation: int,
                     removed_mono_s: float) -> Optional[FlowRecord]:
-        """用 key/ingress_dpid/generation 关联实际移除，removed_mono_s为收到事件的秒数。
+        """Retire a generation identified by key/ingress_dpid/generation at actual event receipt
+        time.
 
-        返回退休FlowRecord或None；错代/下游/过旧回调忽略，非法时间抛ValueError。
-        T4-02/04：只更新内存代与短期墓碑，不撤销已确认窗口计数，无I/O。
+        removed_mono_s uses monotonic seconds. Return the retired FlowRecord or None for wrong
+        generation/downstream/stale callbacks; invalid time raises ValueError. Update only
+        memory/tombstones without undoing confirmed counts or doing I/O (T4-02/04).
         """
         _time(removed_mono_s)
         record = self.records.get(key)
@@ -221,9 +248,10 @@ class FlowTracker:
         return record
 
     def calculate_rate(self, index: int) -> RateWindow:
-        """读取开放窗口 index，返回 count/W 的RateWindow及严格超阈值标志（T4-05/06）。
+        """Return an open window's count/W and strict threshold comparison (T4-05/06).
 
-        非法或已封闭index抛ValueError；分母为固定窗口秒数，不含确认宽限，无状态变化/I/O。
+        Invalid or finalized index raises ValueError. The denominator is the fixed window
+        duration, excluding grace. Do not mutate state or perform I/O.
         """
         if type(index) is not int or index < 0 or index <= self.finalized_index:
             raise ValueError("窗口 index 必须尚未封闭")
@@ -235,11 +263,13 @@ class FlowTracker:
                           self.settings.threshold_new_flows_per_s, rate > self.settings.threshold_new_flows_per_s)
 
     def evaluate(self, now: float) -> List[RateWindow]:
-        """顺序封闭已过宽限的固定窗口，包括空窗口；较早 evaluate 不重复发布。
+        """Finalize grace-expired windows in order, including empty ones, without duplicate
+        publication.
 
-        不重置活动 tuple 去重；短期退休 tombstone 在窗口关闭后可安全清理。
-        now为monotonic秒，非法时间抛ValueError；返回按index排序的RateWindow列表。
-        只发布/退休内存窗口，不直接告警或写文件（T4-04/05）。
+        Retain active-tuple deduplication; clear retirement tombstones when their windows
+        close. now uses monotonic seconds; invalid times raise ValueError. Return RateWindow
+        objects ordered by index. Update window memory only, without alerts or file writes
+        (T4-04/05).
         """
         _time(now)
         results = []
@@ -255,18 +285,20 @@ class FlowTracker:
         return results
 
     def suppress_existing(self, now: float) -> None:
-        """按monotonic秒 now 清算未发布旧计数，返回None；非法时间抛ValueError。
+        """Clear unpublished old counts through monotonic now; return None (T4-09/11).
 
-        T4-09/11：只更新内存抑制边界，避免恢复后重报缓解前的流，无I/O。
+        Invalid time raises ValueError. Update the suppression boundary so recovery does not
+        re-alert on pre-mitigation flows. No I/O occurs.
         """
         _time(now)
         self.suppressed_through = max(self.suppressed_through, now)
         self.window_counts.clear()
 
     def disconnect(self, ingress_dpid: int, now: float) -> None:
-        """按 ingress_dpid 和monotonic秒 now 退休入口活动代，返回None。
+        """Retire ingress generations at monotonic now; return None.
 
-        非入口交换机不影响IDS；非法时间抛ValueError，只更新内存，不伪造实际流表移除。
+        Non-ingress disconnection leaves IDS unchanged. Invalid time raises ValueError. Change
+        memory only; do not invent actual switch flow removals.
         """
         _time(now)
         if ingress_dpid != self.ingress_dpid:
